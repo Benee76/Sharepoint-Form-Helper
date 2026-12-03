@@ -530,13 +530,17 @@ export const CommandBarConfig = ({
                                 placeholder="e.g. EditTable, Share, Download..."
                                 className="w-full px-2 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-xs font-mono text-slate-800 dark:text-slate-200"
                               />
-                              <div className="flex flex-wrap gap-1 mt-1.5 max-h-16 overflow-y-auto">
-                                {COMMON_FLUENT_ICONS.slice(0, 8).map((ic) => (
+                              <div className="flex flex-wrap gap-1 mt-1.5 max-h-24 overflow-y-auto pr-1">
+                                {COMMON_FLUENT_ICONS.map((ic) => (
                                   <button
                                     key={ic}
                                     type="button"
                                     onClick={() => updateCommandConfig(key, 'iconName', ic)}
-                                    className="text-[9px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900 font-mono text-slate-700 dark:text-slate-300 transition-colors"
+                                    className={`text-[9px] px-1.5 py-0.5 rounded font-mono transition-colors ${
+                                      cfg.iconName === ic
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-slate-200 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900 text-slate-700 dark:text-slate-300'
+                                    }`}
                                   >
                                     {ic}
                                   </button>

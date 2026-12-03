@@ -387,3 +387,74 @@ test('Presets & Themes tab defaults Code & Import to Full Bundle and custom pres
   expect(screen.getByText('Custom Export')).toBeDefined();
 });
 
+test('supports multi-field visibility rules and exports all rules', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Visibility/i }));
+
+  expect(screen.getByText(/Configured Rules \(1\)/i)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: /Add Field Rule/i }));
+  expect(screen.getByText(/Configured Rules \(2\)/i)).toBeDefined();
+  expect(screen.getByText(/All Configured Formulas \(2\)/i)).toBeDefined();
+});
+
+test('sanitizes custom choice field internal name, adds choices to preview, and exposes token in Header VariableChips', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+
+  // Create custom Choice field in Body Layout
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Body Layout/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Manage Fields Pool/i }));
+
+  fireEvent.change(screen.getByPlaceholderText(/Internal Name \(e\.g\. ProjectCost\)/i), {
+    target: { value: 'Department Team' }
+  });
+  const typeSelect = screen.getByDisplayValue('Single Line Text');
+  fireEvent.change(typeSelect, { target: { value: 'choice' } });
+  fireEvent.change(screen.getByPlaceholderText(/Choice options \(comma-separated/i), {
+    target: { value: 'Finance, Engineering' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Create Field/i }));
+
+  // Sanitized internal name appears in field pool
+  expect(screen.getByText('[DepartmentTeam]')).toBeDefined();
+
+  // Add the new field to the first section so it renders in Preview
+  const addDropdowns = screen.getAllByLabelText(/Add field to section/i);
+  fireEvent.change(addDropdowns[0], { target: { value: 'DepartmentTeam' } });
+
+  // Preview dropdown contains Finance & Engineering
+  expect(screen.getByRole('option', { name: 'Finance' })).toBeDefined();
+  expect(screen.getByRole('option', { name: 'Engineering' })).toBeDefined();
+
+  // Header VariableChips dynamically includes [$DepartmentTeam]
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Header/i }));
+  expect(screen.getByRole('button', { name: '[$DepartmentTeam]' })).toBeDefined();
+});
+
+test('Mock Command Bar supports selection mode simulation and Command Bar shows all 28 Fluent icons & Upload .json File', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+
+  // Verify all 28 Fluent icons are exposed when customizing a command
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByText(/Fine-Tune Individual Commands & Details/i));
+  fireEvent.click(screen.getByLabelText(/Customize Edit Item/i));
+  expect(screen.getByRole('button', { name: 'History' })).toBeDefined();
+
+  // Set SingleSelection mode on Edit Item
+  fireEvent.click(screen.getByRole('button', { name: 'SingleSelection' }));
+
+  // Expand Mock Command Bar in Preview and simulate selection modes
+  fireEvent.click(screen.getByTitle(/Click to toggle command bar preview/i));
+  expect(screen.getByText(/Simulate Selection:/i)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: /NoSelection \(0\)/i }));
+  expect(screen.queryByRole('button', { name: 'Edit Item' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /SingleSelection \(1\)/i }));
+  expect(screen.getByRole('button', { name: 'Edit Item' })).toBeDefined();
+
+  // Verify Upload .json File button is present in Code & Import
+  fireEvent.click(screen.getByRole('tab', { name: /Code & Import/i }));
+  expect(screen.getByRole('button', { name: /Upload \.json File/i })).toBeDefined();
+});
+

@@ -10,6 +10,8 @@ export const BodyConfig = ({
   setCustomFieldLabel,
   customFieldType,
   setCustomFieldType,
+  customFieldChoices = '',
+  setCustomFieldChoices = () => {},
   addCustomField,
   removeCustomField,
   bulkImportFields,
@@ -244,6 +246,17 @@ export const BodyConfig = ({
                 Create Field
               </button>
             </div>
+            {customFieldType === 'choice' && (
+              <div className="mt-2">
+                <input
+                  type="text"
+                  value={customFieldChoices}
+                  onChange={(e) => setCustomFieldChoices(e.target.value)}
+                  placeholder="Choice options (comma-separated, e.g. Finance, HR, Engineering)"
+                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-200"
+                />
+              </div>
+            )}
             {fieldError && (
               <p className="text-xs text-red-500 font-semibold mt-2">{fieldError}</p>
             )}

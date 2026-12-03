@@ -26,14 +26,36 @@ export {
   DEFAULT_HIDDEN_COMMANDS
 };
 
+const defaultVisibilityRules = () => ([
+  {
+    id: 1,
+    targetField: 'Status',
+    logicalOperator: 'AND',
+    conditions: DEFAULT_VIS_CONDITIONS
+  }
+]);
+
+const resolveInitialVisibilityRules = (source) => {
+  if (Array.isArray(source?.visibilityRules) && source.visibilityRules.length > 0) {
+    return source.visibilityRules;
+  }
+  return [
+    {
+      id: 1,
+      targetField: source?.visTargetField || 'Status',
+      logicalOperator: source?.visLogicalOperator || 'AND',
+      conditions: source?.visConditions?.length ? source.visConditions : DEFAULT_VIS_CONDITIONS
+    }
+  ];
+};
+
 const emptyDraft = () => ({
   masterFields: DEFAULT_MASTER_FIELDS,
   headerContainers: DEFAULT_HEADER,
   bodySections: DEFAULT_BODY,
   footerContainers: DEFAULT_FOOTER,
-  visLogicalOperator: 'AND',
-  visTargetField: 'Status',
-  visConditions: DEFAULT_VIS_CONDITIONS,
+  visibilityRules: defaultVisibilityRules(),
+  activeVisRuleId: 1,
   hiddenCommands: DEFAULT_HIDDEN_COMMANDS,
   commandConfigs: {},
   customCommands: []
@@ -42,22 +64,29 @@ const emptyDraft = () => ({
 export const useFormState = () => {
   const draft = readStorage(DRAFT_STORAGE_KEY, null);
   const initial = draft && typeof draft === 'object' ? { ...emptyDraft(), ...draft } : emptyDraft();
+  const initialVisibilityRules = resolveInitialVisibilityRules(initial);
+  const initialActiveVisRuleId = initial.activeVisRuleId || initialVisibilityRules[0]?.id || 1;
 
   const [masterFields, setMasterFields] = useState(initial.masterFields?.length ? initial.masterFields : DEFAULT_MASTER_FIELDS);
   const [customFieldName, setCustomFieldName] = useState('');
   const [customFieldLabel, setCustomFieldLabel] = useState('');
   const [customFieldType, setCustomFieldType] = useState('text');
+  const [customFieldChoices, setCustomFieldChoices] = useState('');
 
   const [headerContainers, setHeaderContainers] = useState(initial.headerContainers?.length ? initial.headerContainers : DEFAULT_HEADER);
   const [bodySections, setBodySections] = useState(initial.bodySections?.length ? initial.bodySections : DEFAULT_BODY);
   const [footerContainers, setFooterContainers] = useState(initial.footerContainers?.length ? initial.footerContainers : DEFAULT_FOOTER);
 
-  const [visLogicalOperator, setVisLogicalOperator] = useState(initial.visLogicalOperator || 'AND');
-  const [visTargetField, setVisTargetField] = useState(initial.visTargetField || 'Status');
-  const [visConditions, setVisConditions] = useState(initial.visConditions?.length ? initial.visConditions : DEFAULT_VIS_CONDITIONS);
+  const [visibilityRules, setVisibilityRules] = useState(initialVisibilityRules);
+  const [activeVisRuleId, setActiveVisRuleId] = useState(initialActiveVisRuleId);
   const [hiddenCommands, setHiddenCommands] = useState({ ...DEFAULT_HIDDEN_COMMANDS, ...initial.hiddenCommands });
   const [commandConfigs, setCommandConfigs] = useState(initial.commandConfigs || {});
   const [customCommands, setCustomCommands] = useState(initial.customCommands || []);
+
+  const activeVisRule = visibilityRules.find((r) => r.id === activeVisRuleId) || visibilityRules[0] || defaultVisibilityRules()[0];
+  const visTargetField = activeVisRule.targetField;
+  const visLogicalOperator = activeVisRule.logicalOperator;
+  const visConditions = activeVisRule.conditions;
 
   const skipPersist = useRef(true);
 
@@ -67,9 +96,8 @@ export const useFormState = () => {
     headerContainers: initial.headerContainers?.length ? initial.headerContainers : DEFAULT_HEADER,
     bodySections: initial.bodySections?.length ? initial.bodySections : DEFAULT_BODY,
     footerContainers: initial.footerContainers?.length ? initial.footerContainers : DEFAULT_FOOTER,
-    visLogicalOperator: initial.visLogicalOperator || 'AND',
-    visTargetField: initial.visTargetField || 'Status',
-    visConditions: initial.visConditions?.length ? initial.visConditions : DEFAULT_VIS_CONDITIONS,
+    visibilityRules: initialVisibilityRules,
+    activeVisRuleId: initialActiveVisRuleId,
     hiddenCommands: { ...DEFAULT_HIDDEN_COMMANDS, ...initial.hiddenCommands },
     commandConfigs: initial.commandConfigs || {},
     customCommands: initial.customCommands || []
@@ -88,9 +116,10 @@ export const useFormState = () => {
     if (snap.headerContainers) setHeaderContainers(snap.headerContainers);
     if (snap.bodySections) setBodySections(snap.bodySections);
     if (snap.footerContainers) setFooterContainers(snap.footerContainers);
-    if (snap.visLogicalOperator) setVisLogicalOperator(snap.visLogicalOperator);
-    if (snap.visTargetField) setVisTargetField(snap.visTargetField);
-    if (snap.visConditions) setVisConditions(snap.visConditions);
+    if (snap.visibilityRules) {
+      setVisibilityRules(snap.visibilityRules);
+      if (snap.activeVisRuleId) setActiveVisRuleId(snap.activeVisRuleId);
+    }
     if (snap.hiddenCommands) setHiddenCommands(snap.hiddenCommands);
     if (snap.commandConfigs) setCommandConfigs(snap.commandConfigs);
     if (snap.customCommands) setCustomCommands(snap.customCommands);
@@ -122,9 +151,8 @@ export const useFormState = () => {
       headerContainers,
       bodySections,
       footerContainers,
-      visLogicalOperator,
-      visTargetField,
-      visConditions,
+      visibilityRules,
+      activeVisRuleId,
       hiddenCommands,
       commandConfigs,
       customCommands
@@ -162,29 +190,53 @@ export const useFormState = () => {
     headerContainers,
     bodySections,
     footerContainers,
-    visLogicalOperator,
-    visTargetField,
-    visConditions,
+    visibilityRules,
+    activeVisRuleId,
     hiddenCommands,
     commandConfigs,
     customCommands
   ]);
 
   const addCustomField = () => {
-    const nameTrimmed = customFieldName.trim();
-    const labelTrimmed = customFieldLabel.trim() || nameTrimmed;
-    if (!nameTrimmed) return { success: false, error: 'Internal name is required.' };
+    const rawTrimmed = customFieldName.trim();
+    if (!rawTrimmed) return { success: false, error: 'Internal name is required.' };
+    const nameTrimmed = sanitizeInternalName(rawTrimmed);
+    if (!nameTrimmed) {
+      return { success: false, error: 'Internal name must contain letters, numbers, or underscores.' };
+    }
+    const labelTrimmed = customFieldLabel.trim() || rawTrimmed;
     if (masterFields.some((f) => f.name.toLowerCase() === nameTrimmed.toLowerCase())) {
       return { success: false, error: 'A field with that internal name already exists.' };
     }
 
+    const parsedChoices = customFieldType === 'choice'
+      ? customFieldChoices.split(/[\n,]+/).map((c) => c.trim()).filter(Boolean)
+      : [];
+
+    const newField = {
+      name: nameTrimmed,
+      label: labelTrimmed,
+      type: customFieldType,
+      ...(parsedChoices.length > 0 ? { choices: parsedChoices } : {})
+    };
+
     setMasterFields((prev) => {
       if (prev.some((f) => f.name.toLowerCase() === nameTrimmed.toLowerCase())) return prev;
-      return [...prev, { name: nameTrimmed, label: labelTrimmed, type: customFieldType }];
+      return [...prev, newField];
     });
     setCustomFieldName('');
     setCustomFieldLabel('');
+    setCustomFieldChoices('');
     return { success: true };
+  };
+
+  const updateFieldChoices = (fieldName, choicesInput) => {
+    const parsed = Array.isArray(choicesInput)
+      ? choicesInput.map((c) => String(c).trim()).filter(Boolean)
+      : String(choicesInput || '').split(/[\n,]+/).map((c) => c.trim()).filter(Boolean);
+    setMasterFields((prev) =>
+      prev.map((f) => (f.name === fieldName ? { ...f, choices: parsed } : f))
+    );
   };
 
   const removeCustomField = (fieldName) => {
@@ -409,30 +461,85 @@ export const useFormState = () => {
     setFooterContainers((prev) => prev.map((fc) => (fc.id === containerId ? { ...fc, links: fc.links.filter((link) => link.id !== linkId) } : fc)));
   };
 
-  const addVisibilityCondition = () => {
-    setVisConditions((prev) => [...prev, { id: generateId(), field: 'Status', type: 'choice', condition: '==', value: 'Completed' }]);
+  const updateActiveVisRule = (updater) => {
+    setVisibilityRules((prev) => {
+      const targetId = prev.some((r) => r.id === activeVisRuleId) ? activeVisRuleId : prev[0]?.id;
+      return prev.map((rule) => (rule.id === targetId ? updater(rule) : rule));
+    });
   };
-  const updateVisibilityCondition = (id, key, value) => {
-    setVisConditions((prev) => prev.map((cond) => {
-      if (cond.id === id) {
-        const updated = { ...cond, [key]: value };
-        if (key === 'field') {
-          const master = masterFields.find((f) => f.name === value);
-          updated.type = master ? master.type : 'text';
-          if (updated.type === 'boolean') {
-            updated.value = 'true';
-            if (updated.condition === '>' || updated.condition === '<' || updated.condition === '>=' || updated.condition === '<=') {
-              updated.condition = '==';
-            }
-          }
-        }
-        return updated;
-      }
-      return cond;
+
+  const setVisTargetField = (targetField) => {
+    updateActiveVisRule((rule) => ({ ...rule, targetField }));
+  };
+
+  const setVisLogicalOperator = (logicalOperator) => {
+    updateActiveVisRule((rule) => ({ ...rule, logicalOperator }));
+  };
+
+  const addVisibilityCondition = () => {
+    updateActiveVisRule((rule) => ({
+      ...rule,
+      conditions: [...rule.conditions, { id: generateId(), field: 'Status', type: 'choice', condition: '==', value: 'Completed' }]
     }));
   };
+
+  const updateVisibilityCondition = (id, key, value) => {
+    updateActiveVisRule((rule) => ({
+      ...rule,
+      conditions: rule.conditions.map((cond) => {
+        if (cond.id === id) {
+          const updated = { ...cond, [key]: value };
+          if (key === 'field') {
+            const master = masterFields.find((f) => f.name === value);
+            updated.type = master ? master.type : 'text';
+            if (updated.type === 'boolean') {
+              updated.value = 'true';
+              if (updated.condition === '>' || updated.condition === '<' || updated.condition === '>=' || updated.condition === '<=') {
+                updated.condition = '==';
+              }
+            }
+          }
+          return updated;
+        }
+        return cond;
+      })
+    }));
+  };
+
   const removeVisibilityCondition = (id) => {
-    setVisConditions((prev) => (prev.length > 1 ? prev.filter((cond) => cond.id !== id) : prev));
+    updateActiveVisRule((rule) => ({
+      ...rule,
+      conditions: rule.conditions.length > 1 ? rule.conditions.filter((cond) => cond.id !== id) : rule.conditions
+    }));
+  };
+
+  const addVisibilityRule = () => {
+    const usedTargets = new Set(visibilityRules.map((r) => r.targetField));
+    const nextTarget = masterFields.find((f) => !usedTargets.has(f.name))?.name || masterFields[0]?.name || 'Status';
+    const newId = generateId();
+    const newRule = {
+      id: newId,
+      targetField: nextTarget,
+      logicalOperator: 'AND',
+      conditions: [{ id: generateId(), field: 'Status', type: 'choice', condition: '==', value: 'Completed' }]
+    };
+    setVisibilityRules((prev) => [...prev, newRule]);
+    setActiveVisRuleId(newId);
+  };
+
+  const selectVisibilityRule = (id) => {
+    setActiveVisRuleId(id);
+  };
+
+  const removeVisibilityRule = (id) => {
+    setVisibilityRules((prev) => {
+      if (prev.length <= 1) return prev;
+      const filtered = prev.filter((r) => r.id !== id);
+      if (activeVisRuleId === id && filtered[0]) {
+        setActiveVisRuleId(filtered[0].id);
+      }
+      return filtered;
+    });
   };
 
   const handleCommandToggle = (cmd) => {
@@ -632,15 +739,15 @@ export const useFormState = () => {
     setHeaderContainers(defaults.headerContainers);
     setBodySections(defaults.bodySections);
     setFooterContainers(defaults.footerContainers);
-    setVisLogicalOperator(defaults.visLogicalOperator);
-    setVisTargetField(defaults.visTargetField);
-    setVisConditions(defaults.visConditions);
+    setVisibilityRules(defaults.visibilityRules);
+    setActiveVisRuleId(defaults.activeVisRuleId);
     setHiddenCommands(defaults.hiddenCommands);
     setCommandConfigs({});
     setCustomCommands([]);
     setCustomFieldName('');
     setCustomFieldLabel('');
     setCustomFieldType('text');
+    setCustomFieldChoices('');
     writeStorage(DRAFT_STORAGE_KEY, defaults);
   };
 
@@ -768,6 +875,12 @@ export const useFormState = () => {
 
   const generateFieldVisibilityFormula = () => buildVisibilityFormula(visConditions, visLogicalOperator);
 
+  const generateAllVisibilityFormulas = () => visibilityRules.map((rule) => ({
+    id: rule.id,
+    targetField: rule.targetField,
+    formula: buildVisibilityFormula(rule.conditions, rule.logicalOperator)
+  }));
+
   const generateCommandBarJSON = () => {
     const allKeys = new Set([
       ...Object.keys(hiddenCommands).filter((key) => hiddenCommands[key]),
@@ -829,7 +942,14 @@ export const useFormState = () => {
       targetField: visTargetField,
       logicalOperator: visLogicalOperator,
       conditions: visConditions,
-      formula: generateFieldVisibilityFormula()
+      formula: generateFieldVisibilityFormula(),
+      rules: visibilityRules.map((r) => ({
+        id: r.id,
+        targetField: r.targetField,
+        logicalOperator: r.logicalOperator,
+        conditions: r.conditions,
+        formula: buildVisibilityFormula(r.conditions, r.logicalOperator)
+      }))
     }
   });
 
@@ -1143,9 +1263,27 @@ export const useFormState = () => {
           setCustomCommands(nextCommandBar.newCustomCommands);
         }
         if (parsed.visibility && typeof parsed.visibility === 'object') {
-          if (parsed.visibility.targetField) setVisTargetField(parsed.visibility.targetField);
-          if (parsed.visibility.logicalOperator) setVisLogicalOperator(parsed.visibility.logicalOperator);
-          if (parsed.visibility.conditions?.length) setVisConditions(parsed.visibility.conditions);
+          if (Array.isArray(parsed.visibility.rules) && parsed.visibility.rules.length > 0) {
+            const importedRules = parsed.visibility.rules.map((r) => ({
+              id: r.id || generateId(),
+              targetField: r.targetField || 'Status',
+              logicalOperator: r.logicalOperator || 'AND',
+              conditions: Array.isArray(r.conditions) && r.conditions.length ? r.conditions : DEFAULT_VIS_CONDITIONS
+            }));
+            setVisibilityRules(importedRules);
+            setActiveVisRuleId(importedRules[0].id);
+          } else {
+            const newId = generateId();
+            setVisibilityRules([
+              {
+                id: newId,
+                targetField: parsed.visibility.targetField || 'Status',
+                logicalOperator: parsed.visibility.logicalOperator || 'AND',
+                conditions: parsed.visibility.conditions?.length ? parsed.visibility.conditions : DEFAULT_VIS_CONDITIONS
+              }
+            ]);
+            setActiveVisRuleId(newId);
+          }
         }
         return { success: true };
       }
@@ -1298,7 +1436,7 @@ export const useFormState = () => {
       header: headerContainers,
       body: bodySections,
       footer: footerContainers,
-      visibility: { visLogicalOperator, visTargetField, visConditions },
+      visibility: { visLogicalOperator, visTargetField, visConditions, rules: visibilityRules },
       commands: hiddenCommands,
       commandConfigs,
       customCommands,
@@ -1321,9 +1459,21 @@ export const useFormState = () => {
     if (data.footer) setFooterContainers(data.footer);
     if (data.masterFields?.length) setMasterFields(data.masterFields);
     if (data.visibility) {
-      setVisLogicalOperator(data.visibility.visLogicalOperator || 'AND');
-      setVisTargetField(data.visibility.visTargetField || 'Status');
-      setVisConditions(data.visibility.visConditions?.length ? data.visibility.visConditions : DEFAULT_VIS_CONDITIONS);
+      if (Array.isArray(data.visibility.rules) && data.visibility.rules.length > 0) {
+        setVisibilityRules(data.visibility.rules);
+        setActiveVisRuleId(data.visibility.rules[0].id);
+      } else {
+        const newId = generateId();
+        setVisibilityRules([
+          {
+            id: newId,
+            targetField: data.visibility.visTargetField || 'Status',
+            logicalOperator: data.visibility.visLogicalOperator || 'AND',
+            conditions: data.visibility.visConditions?.length ? data.visibility.visConditions : DEFAULT_VIS_CONDITIONS
+          }
+        ]);
+        setActiveVisRuleId(newId);
+      }
     }
     if (data.commands) {
       const nextHidden = { ...DEFAULT_HIDDEN_COMMANDS, ...data.commands };
@@ -1350,7 +1500,10 @@ export const useFormState = () => {
     setCustomFieldLabel,
     customFieldType,
     setCustomFieldType,
+    customFieldChoices,
+    setCustomFieldChoices,
     addCustomField,
+    updateFieldChoices,
     removeCustomField,
     bulkImportFields,
     headerContainers,
@@ -1374,6 +1527,11 @@ export const useFormState = () => {
     addFooterLink,
     updateFooterLink,
     removeFooterLink,
+    visibilityRules,
+    activeVisRuleId: activeVisRule.id,
+    addVisibilityRule,
+    selectVisibilityRule,
+    removeVisibilityRule,
     visLogicalOperator,
     setVisLogicalOperator,
     visTargetField,
@@ -1399,6 +1557,7 @@ export const useFormState = () => {
     generateBodyJSON,
     generateFooterJSON,
     generateFieldVisibilityFormula,
+    generateAllVisibilityFormulas,
     generateCommandBarJSON,
     generateFullBundleJSON,
     importJSON,

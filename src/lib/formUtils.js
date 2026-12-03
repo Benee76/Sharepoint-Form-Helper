@@ -1,7 +1,7 @@
 export const DEFAULT_MASTER_FIELDS = [
   { name: 'Title', label: 'Title', type: 'text' },
-  { name: 'Status', label: 'Status', type: 'choice' },
-  { name: 'Priority', label: 'Priority', type: 'choice' },
+  { name: 'Status', label: 'Status', type: 'choice', choices: ['New', 'In Progress', 'Completed', 'Approved', 'Rejected'] },
+  { name: 'Priority', label: 'Priority', type: 'choice', choices: ['Low', 'Medium', 'High', 'Critical'] },
   { name: 'AssignedTo', label: 'Assigned To', type: 'user' },
   { name: 'Description', label: 'Description', type: 'note' },
   { name: 'StartDate', label: 'Start Date', type: 'date' },

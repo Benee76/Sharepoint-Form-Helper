@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Copy, Check, Terminal, Import, AlertTriangle, CheckCircle2, Download, Package, LayoutTemplate, LayoutList, PanelBottom, ToggleLeft, EyeOff } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Copy, Check, Terminal, Import, AlertTriangle, CheckCircle2, Download, Upload, Package, LayoutTemplate, LayoutList, PanelBottom, ToggleLeft, EyeOff } from 'lucide-react';
 import { copyToClipboard } from '../lib/formUtils';
 
 const FORMAT_OPTIONS = [
@@ -26,6 +26,7 @@ export const JsonOutput = ({
   generateBodyJSON,
   generateFooterJSON,
   generateFieldVisibilityFormula,
+  generateAllVisibilityFormulas,
   generateCommandBarJSON,
   generateFullBundleJSON,
   importJSON
@@ -39,6 +40,7 @@ export const JsonOutput = ({
   const [importError, setImportError] = useState('');
   const [importDiagnostics, setImportDiagnostics] = useState(null);
   const [importSuccess, setImportSuccess] = useState(false);
+  const fileInputRef = useRef(null);
 
   // Sync selected format when switching config tab on the left
   useEffect(() => {
@@ -59,7 +61,13 @@ export const JsonOutput = ({
       case 'body': return JSON.stringify(generateBodyJSON ? generateBodyJSON() : {}, null, 2);
       case 'footer': return JSON.stringify(generateFooterJSON ? generateFooterJSON() : {}, null, 2);
       case 'commandbar': return JSON.stringify(generateCommandBarJSON ? generateCommandBarJSON() : {}, null, 2);
-      case 'visibility': return generateFieldVisibilityFormula ? generateFieldVisibilityFormula() : '';
+      case 'visibility': {
+        const all = generateAllVisibilityFormulas ? generateAllVisibilityFormulas() : [];
+        if (all.length > 1) {
+          return all.map((r) => `// [${r.targetField}]\n${r.formula}`).join('\n\n');
+        }
+        return generateFieldVisibilityFormula ? generateFieldVisibilityFormula() : '';
+      }
       case 'bundle': return JSON.stringify(generateFullBundleJSON ? generateFullBundleJSON() : {}, null, 2);
       default: return '';
     }
@@ -94,17 +102,17 @@ export const JsonOutput = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleImport = () => {
+  const runImportPayload = (rawText) => {
     setImportError('');
     setImportDiagnostics(null);
     setImportSuccess(false);
 
-    if (!importText.trim()) {
+    if (!rawText.trim()) {
       setImportError('Please paste some JSON first.');
       return;
     }
 
-    const res = importJSON(importText, importType);
+    const res = importJSON(rawText, importType);
     if (res.success) {
       setImportSuccess(true);
       setImportDiagnostics(null);
@@ -114,6 +122,23 @@ export const JsonOutput = ({
       setImportError(res.error || 'Failed to parse JSON. Please check syntax.');
       setImportDiagnostics(res);
     }
+  };
+
+  const handleImport = () => {
+    runImportPayload(importText);
+  };
+
+  const handleFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const content = String(evt.target?.result || '');
+      setImportText(content);
+      runImportPayload(content);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   const activeFormatMeta = FORMAT_OPTIONS.find((f) => f.id === selectedFormat) || FORMAT_OPTIONS[0];
@@ -268,13 +293,31 @@ export const JsonOutput = ({
           />
 
           <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-            <button
-              type="button"
-              onClick={handleImport}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-all shadow-xs active:scale-95"
-            >
-              <Import size={14} /> Parse &amp; Load Payload
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleImport}
+                className="flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-all shadow-xs active:scale-95"
+              >
+                <Import size={14} /> Parse &amp; Load Payload
+              </button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,.txt,application/json,text/plain"
+                onChange={handleFileUpload}
+                className="hidden"
+                aria-label="Upload JSON file"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition-all shadow-2xs active:scale-95"
+              >
+                <Upload size={14} /> Upload .json File
+              </button>
+            </div>
 
             {importSuccess && (
               <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">

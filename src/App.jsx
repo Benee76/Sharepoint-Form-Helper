@@ -247,6 +247,7 @@ const MainApp = () => {
                 addHeaderContainer={state.addHeaderContainer}
                 updateHeaderContainer={state.updateHeaderContainer}
                 removeHeaderContainer={state.removeHeaderContainer}
+                masterFields={state.masterFields}
               />
             )}
             {activeConfigTab === 'body' && (
@@ -258,6 +259,8 @@ const MainApp = () => {
                 setCustomFieldLabel={state.setCustomFieldLabel}
                 customFieldType={state.customFieldType}
                 setCustomFieldType={state.setCustomFieldType}
+                customFieldChoices={state.customFieldChoices}
+                setCustomFieldChoices={state.setCustomFieldChoices}
                 addCustomField={state.addCustomField}
                 removeCustomField={state.removeCustomField}
                 bulkImportFields={state.bulkImportFields}
@@ -282,11 +285,17 @@ const MainApp = () => {
                 addFooterLink={state.addFooterLink}
                 updateFooterLink={state.updateFooterLink}
                 removeFooterLink={state.removeFooterLink}
+                masterFields={state.masterFields}
               />
             )}
             {activeConfigTab === 'visibility' && (
               <VisibilityConfig
                 masterFields={state.masterFields}
+                visibilityRules={state.visibilityRules}
+                activeVisRuleId={state.activeVisRuleId}
+                addVisibilityRule={state.addVisibilityRule}
+                selectVisibilityRule={state.selectVisibilityRule}
+                removeVisibilityRule={state.removeVisibilityRule}
                 visTargetField={state.visTargetField}
                 setVisTargetField={state.setVisTargetField}
                 visLogicalOperator={state.visLogicalOperator}
@@ -376,6 +385,7 @@ const MainApp = () => {
                 hiddenCommands={state.hiddenCommands}
                 commandConfigs={state.commandConfigs}
                 customCommands={state.customCommands}
+                visibilityRules={state.visibilityRules}
                 visTargetField={state.visTargetField}
                 visLogicalOperator={state.visLogicalOperator}
                 visConditions={state.visConditions}
@@ -389,6 +399,7 @@ const MainApp = () => {
                   generateBodyJSON={state.generateBodyJSON}
                   generateFooterJSON={state.generateFooterJSON}
                   generateFieldVisibilityFormula={state.generateFieldVisibilityFormula}
+                  generateAllVisibilityFormulas={state.generateAllVisibilityFormulas}
                   generateCommandBarJSON={state.generateCommandBarJSON}
                   generateFullBundleJSON={state.generateFullBundleJSON}
                   importJSON={state.importJSON}

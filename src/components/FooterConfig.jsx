@@ -11,7 +11,8 @@ export const FooterConfig = ({
   removeFooterContainer,
   addFooterLink,
   updateFooterLink,
-  removeFooterLink
+  removeFooterLink,
+  masterFields = []
 }) => {
   const fontSizes = [
     { label: 'Small', value: 'ms-font-s' },
@@ -75,7 +76,7 @@ export const FooterConfig = ({
               onChange={(e) => updateFooterContainer(fc.id, 'text', e.target.value)} 
               className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md focus:ring-2 focus:ring-blue-500 font-mono text-sm text-slate-800 dark:text-slate-200" 
             />
-            <VariableChips onInsert={(v) => insertVariableIntoText(fc.id, fc.text || '', v)} />
+            <VariableChips masterFields={masterFields} onInsert={(v) => insertVariableIntoText(fc.id, fc.text || '', v)} />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

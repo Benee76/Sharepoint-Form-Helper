@@ -40,6 +40,7 @@ export const FormPreview = ({
   hiddenCommands,
   commandConfigs = {},
   customCommands = [],
+  visibilityRules = [],
   visTargetField,
   visLogicalOperator,
   visConditions,
@@ -49,6 +50,7 @@ export const FormPreview = ({
   const [showFormulaInspector, setShowFormulaInspector] = useState(false);
   const [showCommandBarPreview, setShowCommandBarPreview] = useState(false);
   const [showOverflowCommands, setShowOverflowCommands] = useState(false);
+  const [previewSelectionMode, setPreviewSelectionMode] = useState('All');
 
   // --- Mock Fields State ---
   const [mockValues, setMockValues] = useState({
@@ -74,6 +76,7 @@ export const FormPreview = ({
           if (f.type === 'boolean') updated[f.name] = false;
           else if (f.type === 'number') updated[f.name] = 0;
           else if (f.type === 'user') updated[f.name] = '';
+          else if (f.type === 'choice' && Array.isArray(f.choices) && f.choices.length > 0) updated[f.name] = f.choices[0];
           else updated[f.name] = '';
           changed = true;
         }
@@ -101,12 +104,18 @@ export const FormPreview = ({
   };
 
   // --- Target Field Visibility Calculation with Debug Diagnostics ---
-  const getVisibilityDiagnostics = () => {
-    if (!visConditions || visConditions.length === 0 || !visTargetField) {
+  const effectiveRules = (visibilityRules && visibilityRules.length > 0)
+    ? visibilityRules
+    : (visConditions && visConditions.length > 0 && visTargetField
+      ? [{ id: 'active', targetField: visTargetField, logicalOperator: visLogicalOperator, conditions: visConditions }]
+      : []);
+
+  const evaluateRuleDiagnostics = (rule) => {
+    if (!rule || !rule.conditions || rule.conditions.length === 0 || !rule.targetField) {
       return { hasRules: false, isVisible: true, breakdown: [] };
     }
 
-    const breakdown = visConditions.map(cond => {
+    const breakdown = rule.conditions.map(cond => {
       const sourceValRaw = mockValues[cond.field];
       const sourceVal = (sourceValRaw && typeof sourceValRaw === 'object') ? (sourceValRaw.title ?? '') : (sourceValRaw ?? '');
       const compVal = cond.value ?? '';
@@ -157,21 +166,28 @@ export const FormPreview = ({
       };
     });
 
-    const isVisible = visLogicalOperator === 'AND'
+    const ruleVisible = (rule.logicalOperator || 'AND') === 'AND'
       ? breakdown.every(r => r.isMatch)
       : breakdown.some(r => r.isMatch);
 
     return {
       hasRules: true,
-      isVisible,
+      isVisible: ruleVisible,
       breakdown,
-      operator: visLogicalOperator,
-      targetField: visTargetField
+      operator: rule.logicalOperator || 'AND',
+      targetField: rule.targetField
     };
   };
 
-  const visDiag = getVisibilityDiagnostics();
-  const isTargetFieldVisible = () => visDiag.isVisible;
+  const allVisDiagnostics = effectiveRules.map(evaluateRuleDiagnostics).filter((d) => d.hasRules);
+  const visDiag = allVisDiagnostics.find((d) => d.targetField === visTargetField) || allVisDiagnostics[0] || { hasRules: false, isVisible: true, breakdown: [] };
+
+  const isFieldConditional = (fieldName) => allVisDiagnostics.some((d) => d.targetField === fieldName);
+  const isFieldVisibleInPreview = (fieldName) => {
+    const matching = allVisDiagnostics.filter((d) => d.targetField === fieldName);
+    if (matching.length === 0) return true;
+    return matching.every((d) => d.isVisible);
+  };
 
   // --- Icon mapping helper ---
   const renderPreviewIcon = (iconName, size = 20) => {
@@ -217,19 +233,31 @@ export const FormPreview = ({
     const val = (valRaw && typeof valRaw === 'object') ? (valRaw.title ?? '') : (valRaw ?? '');
 
     switch (fieldDetail.type) {
-      case 'choice':
-        let choices = ['Option 1', 'Option 2', 'Option 3'];
-        if (fieldName === 'Status') choices = ['New', 'In Progress', 'Completed', 'Approved', 'Rejected'];
-        if (fieldName === 'Priority') choices = ['Low', 'Medium', 'High', 'Critical'];
+      case 'choice': {
+        let baseChoices = Array.isArray(fieldDetail.choices) && fieldDetail.choices.length > 0
+          ? [...fieldDetail.choices]
+          : ['Option 1', 'Option 2', 'Option 3'];
+        if (!fieldDetail.choices?.length) {
+          if (fieldName === 'Status') baseChoices = ['New', 'In Progress', 'Completed', 'Approved', 'Rejected'];
+          if (fieldName === 'Priority') baseChoices = ['Low', 'Medium', 'High', 'Critical'];
+        }
+        // Include any choice literals referenced in visibility rules so users can simulate them directly
+        const ruleValues = effectiveRules
+          .flatMap((r) => r.conditions || [])
+          .filter((c) => c.field === fieldName && c.value && c.value !== '@me' && c.value !== '@now' && c.value !== "''" && c.value !== '""')
+          .map((c) => String(c.value).trim());
+        const choices = Array.from(new Set([...(val ? [val] : []), ...baseChoices, ...ruleValues]));
         return (
           <select
             value={val}
             onChange={(e) => handleValChange(fieldName, e.target.value)}
             className="w-full text-xs px-3 py-2 bg-slate-50/60 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all shadow-2xs cursor-pointer"
           >
+            <option value="">(Blank)</option>
             {choices.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         );
+      }
       case 'boolean':
         return (
           <label className="relative inline-flex items-center cursor-pointer select-none">
@@ -426,6 +454,9 @@ export const FormPreview = ({
 
         const visibleCommands = allEntries.filter(([key]) => {
           const cfg = commandConfigs[key] || {};
+          if (previewSelectionMode !== 'All' && Array.isArray(cfg.selectionModes) && cfg.selectionModes.length > 0) {
+            if (!cfg.selectionModes.includes(previewSelectionMode)) return false;
+          }
           if (cfg.hide === true || cfg.hide === 'true') return false;
           if (cfg.hide === false || cfg.hide === 'false') return true;
           if (typeof cfg.hide === 'string' && cfg.hide.trim().startsWith('=')) {
@@ -525,6 +556,31 @@ export const FormPreview = ({
 
             {showCommandBarPreview && (
               <div className="px-4 py-2.5 space-y-2 bg-slate-50/60 dark:bg-slate-950/40 border-t border-slate-200/60 dark:border-slate-800/60">
+                <div className="flex flex-wrap items-center gap-1.5 pb-1 border-b border-slate-200/60 dark:border-slate-800/60">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">
+                    Simulate Selection:
+                  </span>
+                  {[
+                    { id: 'All', label: 'All Modes' },
+                    { id: 'NoSelection', label: 'NoSelection (0)' },
+                    { id: 'SingleSelection', label: 'SingleSelection (1)' },
+                    { id: 'MultiSelection', label: 'MultiSelection (2+)' }
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPreviewSelectionMode(m.id)}
+                      className={`text-[10px] px-2 py-0.5 rounded-lg font-semibold border transition-colors ${
+                        previewSelectionMode === m.id
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="flex flex-wrap gap-2 items-center">
                   {visibleCommands.length === 0 ? (
                     <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">All commands hidden</span>
@@ -643,8 +699,8 @@ export const FormPreview = ({
                   
                   <div className="grid grid-cols-1 gap-3">
                     {sec.fields.map((fieldName) => {
-                      const isTarget = fieldName === visTargetField;
-                      const visible = !isTarget || isTargetFieldVisible();
+                      const isTarget = isFieldConditional(fieldName);
+                      const visible = isFieldVisibleInPreview(fieldName);
                       const fieldDetail = masterFields.find(mf => mf.name === fieldName) || { name: fieldName, label: fieldName, type: 'text' };
 
                       if (!visible) return null;
