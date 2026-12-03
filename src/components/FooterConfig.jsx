@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Trash2, AlignLeft, AlignCenter, AlignRight, Link2 } from 'lucide-react';
 import { VariableChips } from './VariableChips';
 import { ColorPicker, InfoTooltip } from './FormHelpers';
+import { escapeFormulaString } from '../lib/formUtils';
 
 export const FooterConfig = ({
   footerContainers,
@@ -23,7 +24,7 @@ export const FooterConfig = ({
   const insertVariableIntoText = (id, currentVal, variable) => {
     let newVal;
     if (!currentVal.startsWith('=')) {
-      newVal = currentVal ? `='${currentVal} ' + ${variable}` : `=${variable}`;
+      newVal = currentVal ? `='${escapeFormulaString(currentVal)} ' + ${variable}` : `=${variable}`;
     } else {
       newVal = `${currentVal} + ' ' + ${variable}`;
     }

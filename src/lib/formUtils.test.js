@@ -10,7 +10,9 @@ import {
   COMMON_FLUENT_ICONS,
   diagnoseJsonError,
   encodeStateToShareUrl,
-  decodeStateFromShareHash
+  decodeStateFromShareHash,
+  evaluateSharePointExpression,
+  escapeFormulaString
 } from './formUtils';
 
 describe('buildVisibilityFormula', () => {
@@ -130,6 +132,29 @@ describe('helpers', () => {
     expect(COMMON_FLUENT_ICONS).toContain('EditTable');
     expect(COMMON_FLUENT_ICONS).toContain('Share');
     expect(COMMON_FLUENT_ICONS).toContain('Flow');
+  });
+
+  test('escapeFormulaString doubles single quotes', () => {
+    expect(escapeFormulaString("User's Request")).toBe("User''s Request");
+  });
+});
+
+describe('evaluateSharePointExpression', () => {
+  test('evaluates concatenation and subproperties', () => {
+    expect(evaluateSharePointExpression("='Form for ' + [$Title]", { Title: 'Onboarding' })).toBe('Form for Onboarding');
+    expect(evaluateSharePointExpression("='By ' + [$Author.title]", { Author: { title: 'Alex' } })).toBe('By Alex');
+  });
+
+  test('evaluates if/AND/OR with commas inside string literals', () => {
+    const expr = "=if(AND([$Status] == 'New', [$Priority] == 'High'), 'Urgent, act now', 'Normal')";
+    expect(evaluateSharePointExpression(expr, { Status: 'New', Priority: 'High' })).toBe('Urgent, act now');
+    expect(evaluateSharePointExpression(expr, { Status: 'Done', Priority: 'High' })).toBe('Normal');
+  });
+
+  test('evaluates SharePoint escaped quotes and @me/@now tokens safely', () => {
+    expect(evaluateSharePointExpression("='O''Brien'", {})).toBe("O'Brien");
+    expect(evaluateSharePointExpression("=if([$User] == @me, 'Mine', 'Other')", { User: 'currentuser@company.com' })).toBe('Mine');
+    expect(evaluateSharePointExpression('=if([', {})).toBe('');
   });
 });
 

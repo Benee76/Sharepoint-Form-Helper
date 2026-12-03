@@ -384,7 +384,7 @@ const MainApp = () => {
             ) : (
               <div className="bg-white dark:bg-slate-900 p-5 sm:p-7 rounded-3xl border border-slate-300/80 dark:border-slate-700/60 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.25)] min-h-[480px]">
                 <JsonOutput
-                  activeTab={activeConfigTab === 'presets' ? 'header' : activeConfigTab}
+                  activeTab={activeConfigTab}
                   generateHeaderJSON={state.generateHeaderJSON}
                   generateBodyJSON={state.generateBodyJSON}
                   generateFooterJSON={state.generateFooterJSON}

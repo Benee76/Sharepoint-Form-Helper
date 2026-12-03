@@ -199,9 +199,9 @@ export const JsonOutput = ({
         </div>
 
         {/* Instructions banner */}
-        <div className="px-4 py-2 bg-blue-950/40 border-b border-blue-900/40 text-[11px] text-blue-300 flex items-center gap-1.5">
-          <span className="font-semibold text-blue-400 uppercase text-[10px] tracking-wider flex-shrink-0">SharePoint Placement:</span>
-          <span className="text-slate-300 truncate">{TARGET_INSTRUCTIONS[selectedFormat]}</span>
+        <div className="px-4 py-2 bg-blue-950/40 border-b border-blue-900/40 text-[11px] text-blue-300 flex items-start gap-1.5">
+          <span className="font-semibold text-blue-400 uppercase text-[10px] tracking-wider flex-shrink-0 pt-0.5">SharePoint Placement:</span>
+          <span className="text-slate-300 leading-relaxed">{TARGET_INSTRUCTIONS[selectedFormat]}</span>
         </div>
 
         {/* Code Content */}
@@ -288,7 +288,9 @@ export const JsonOutput = ({
               <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-bold">
                 <AlertTriangle size={15} className="flex-shrink-0" />
                 <span>
-                  JSON Syntax Error {importDiagnostics?.line ? `(Line ${importDiagnostics.line}${importDiagnostics.column ? `, Col ${importDiagnostics.column}` : ''})` : ''}
+                  {importDiagnostics?.line || importDiagnostics?.column || importDiagnostics?.snippet
+                    ? `JSON Syntax Error ${importDiagnostics?.line ? `(Line ${importDiagnostics.line}${importDiagnostics.column ? `, Col ${importDiagnostics.column}` : ''})` : ''}`
+                    : 'Import Validation Error'}
                 </span>
               </div>
               <p className="text-rose-600 dark:text-rose-400 font-mono text-[11px] break-all">

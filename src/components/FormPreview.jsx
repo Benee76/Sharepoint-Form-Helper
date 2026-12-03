@@ -18,9 +18,20 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
-  Filter
+  Filter,
+  Edit3,
+  Plus,
+  Trash2,
+  Share2,
+  Download,
+  Upload,
+  MoreHorizontal,
+  Zap,
+  RefreshCw,
+  Pin,
+  Search
 } from 'lucide-react';
-import { COMMAND_LABELS } from '../lib/formUtils';
+import { COMMAND_LABELS, evaluateSharePointExpression } from '../lib/formUtils';
 
 export const FormPreview = ({
   headerContainers,
@@ -37,6 +48,7 @@ export const FormPreview = ({
   const [viewport, setViewport] = useState('desktop');
   const [showFormulaInspector, setShowFormulaInspector] = useState(false);
   const [showCommandBarPreview, setShowCommandBarPreview] = useState(false);
+  const [showOverflowCommands, setShowOverflowCommands] = useState(false);
 
   // --- Mock Fields State ---
   const [mockValues, setMockValues] = useState({
@@ -79,78 +91,7 @@ export const FormPreview = ({
   };
 
   // --- Expression Evaluator ---
-  const evaluateExpression = (expr, values) => {
-    if (expr === null || expr === undefined || expr === '') return '';
-    if (typeof expr !== 'string') return String(expr);
-    if (!expr.trim().startsWith('=')) return expr;
-
-    let formula = expr.trim().substring(1).trim();
-
-    // Tokenizer to replace [$Field] and @me with values
-    const replaceTokens = (str) => {
-      let res = str.replace(/\[\$([^\]]+)\]/g, (match, tokenName) => {
-        // Handle subproperties like [$Author.title]
-        const parts = tokenName.split('.');
-        const baseField = parts[0];
-        const subProp = parts[1];
-
-        let val = values[baseField];
-        if (val && typeof val === 'object') {
-          val = subProp ? val[subProp] : (val.title ?? val.name ?? val.value ?? '');
-        }
-
-        if (val === undefined || val === null) return "''";
-        if (typeof val === 'boolean') return val ? 'true' : 'false';
-        if (typeof val === 'number') return val;
-        const escaped = String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        return `'${escaped}'`;
-      });
-
-      // Also support @me
-      res = res.replace(/(^|[^a-zA-Z0-9_$])@me\b/g, (m, prefix) => {
-        return `${prefix}'currentuser@company.com'`;
-      });
-
-      return res;
-    };
-
-    try {
-      let jsExpr = formula;
-      let changed = true;
-
-      // Recursive Logic Parser for AND, OR, if
-      let safetyCounter = 0;
-      while (changed && safetyCounter++ < 20) {
-        const prev = jsExpr;
-        
-        // Match AND(a, b, ...)
-        jsExpr = jsExpr.replace(/AND\(([^)]+)\)/gi, (m, args) => {
-          return `(${args.split(',').join(' && ')})`;
-        });
-
-        // Match OR(a, b, ...)
-        jsExpr = jsExpr.replace(/OR\(([^)]+)\)/gi, (m, args) => {
-          return `(${args.split(',').join(' || ')})`;
-        });
-
-        // Match if(cond, trueVal, falseVal)
-        jsExpr = jsExpr.replace(/if\(([^,]+),([^,]+),([^)]+)\)/gi, (m, cond, tVal, fVal) => {
-          return `((${cond}) ? (${tVal}) : (${fVal}))`;
-        });
-
-        if (prev === jsExpr) changed = false;
-      }
-
-      jsExpr = replaceTokens(jsExpr);
-
-      // Evaluate the sanitized expression
-      const result = new Function(`return (${jsExpr});`)();
-      return result !== undefined && result !== null ? result : '';
-    } catch (e) {
-      // In case of syntax failures during partial typings, return empty
-      return '';
-    }
-  };
+  const evaluateExpression = (expr, values) => evaluateSharePointExpression(expr, values);
 
   const isVisible = (expr) => {
     if (!expr || expr === '') return true;
@@ -169,9 +110,11 @@ export const FormPreview = ({
       const sourceValRaw = mockValues[cond.field];
       const sourceVal = (sourceValRaw && typeof sourceValRaw === 'object') ? (sourceValRaw.title ?? '') : (sourceValRaw ?? '');
       const compVal = cond.value ?? '';
+      const fieldMeta = masterFields.find((f) => f.name === cond.field);
+      const effectiveType = fieldMeta?.type || cond.type;
 
       let isMatch = false;
-      if (cond.type === 'boolean') {
+      if (effectiveType === 'boolean') {
         const bSourceVal = sourceVal === true || sourceVal === 'true';
         const bCompVal = compVal === true || compVal === 'true';
         isMatch = cond.condition === '==' ? (bSourceVal === bCompVal) : (bSourceVal !== bCompVal);
@@ -231,18 +174,29 @@ export const FormPreview = ({
   const isTargetFieldVisible = () => visDiag.isVisible;
 
   // --- Icon mapping helper ---
-  const renderPreviewIcon = (iconName) => {
+  const renderPreviewIcon = (iconName, size = 20) => {
     const n = (iconName || '').toLowerCase();
-    if (n.includes('info')) return <Info size={20} />;
-    if (n.includes('setting') || n.includes('gear')) return <Settings size={20} />;
-    if (n.includes('alert') || n.includes('warning') || n.includes('error')) return <AlertCircle size={20} />;
-    if (n.includes('check') || n.includes('tick')) return <Check size={20} />;
-    if (n.includes('mail')) return <Mail size={20} />;
-    if (n.includes('user') || n.includes('person')) return <User size={20} />;
-    if (n.includes('file') || n.includes('doc')) return <FileText size={20} />;
-    if (n.includes('calendar') || n.includes('date')) return <Calendar size={20} />;
-    if (n.includes('link')) return <LinkIcon size={20} />;
-    return <LayoutTemplate size={20} />;
+    if (n.includes('info')) return <Info size={size} />;
+    if (n.includes('setting') || n.includes('gear')) return <Settings size={size} />;
+    if (n.includes('alert') || n.includes('warning') || n.includes('error')) return <AlertCircle size={size} />;
+    if (n.includes('check') || n.includes('tick')) return <Check size={size} />;
+    if (n.includes('mail')) return <Mail size={size} />;
+    if (n.includes('user') || n.includes('person')) return <User size={size} />;
+    if (n.includes('file') || n.includes('doc')) return <FileText size={size} />;
+    if (n.includes('calendar') || n.includes('date')) return <Calendar size={size} />;
+    if (n.includes('link')) return <LinkIcon size={size} />;
+    if (n.includes('edit')) return <Edit3 size={size} />;
+    if (n.includes('add') || n.includes('plus')) return <Plus size={size} />;
+    if (n.includes('delete') || n.includes('trash')) return <Trash2 size={size} />;
+    if (n.includes('share')) return <Share2 size={size} />;
+    if (n.includes('download')) return <Download size={size} />;
+    if (n.includes('upload')) return <Upload size={size} />;
+    if (n.includes('flow') || n.includes('automate') || n.includes('robot')) return <Zap size={size} />;
+    if (n.includes('sync')) return <RefreshCw size={size} />;
+    if (n.includes('pin')) return <Pin size={size} />;
+    if (n.includes('search')) return <Search size={size} />;
+    if (n.includes('filter')) return <Filter size={size} />;
+    return <LayoutTemplate size={size} />;
   };
 
   const mapSPFontToTailwind = (spClass) => {
@@ -474,8 +428,75 @@ export const FormPreview = ({
           const cfg = commandConfigs[key] || {};
           if (cfg.hide === true || cfg.hide === 'true') return false;
           if (cfg.hide === false || cfg.hide === 'false') return true;
+          if (typeof cfg.hide === 'string' && cfg.hide.trim().startsWith('=')) {
+            const evalHide = evaluateExpression(cfg.hide, mockValues);
+            if (evalHide === true || evalHide === 'true' || evalHide === 1 || evalHide === '1') return false;
+            return true;
+          }
           return !hiddenCommands[key];
         });
+
+        const sortByPosition = (entries) => {
+          const unpositioned = [];
+          const positioned = [];
+          entries.forEach((entry) => {
+            const cfg = commandConfigs[entry[0]] || {};
+            if (cfg.position !== undefined && cfg.position !== '' && !isNaN(Number(cfg.position))) {
+              positioned.push({ entry, pos: Number(cfg.position) });
+            } else {
+              unpositioned.push(entry);
+            }
+          });
+          positioned.sort((a, b) => a.pos - b.pos);
+          const result = [...unpositioned];
+          positioned.forEach(({ entry, pos }) => {
+            const targetIdx = Math.max(0, Math.min(pos, result.length));
+            result.splice(targetIdx, 0, entry);
+          });
+          return result;
+        };
+
+        const primaryCommands = sortByPosition(
+          visibleCommands.filter(([key]) => (commandConfigs[key]?.sectionType || 'Primary') !== 'Overflow')
+        );
+        const overflowCommands = sortByPosition(
+          visibleCommands.filter(([key]) => commandConfigs[key]?.sectionType === 'Overflow')
+        );
+
+        const renderCmdButton = ([key, defaultLabel], inOverflow = false) => {
+          const cfg = commandConfigs[key] || {};
+          const label = cfg.text || defaultLabel;
+          const isPrimary = !!cfg.primary && !inOverflow;
+          const isConditional = typeof cfg.hide === 'string' && cfg.hide.trim().startsWith('=');
+
+          return (
+            <button
+              key={key}
+              type="button"
+              disabled
+              title={`${cfg.title || label}${cfg.iconName ? ` [Icon: ${cfg.iconName}]` : ''}${isConditional ? ` [Conditional: ${cfg.hide}]` : ''}`}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-not-allowed select-none flex items-center gap-1.5 ${
+                inOverflow ? 'w-full justify-start' : ''
+              } ${
+                isPrimary
+                  ? 'bg-blue-600 text-white shadow-xs border border-blue-600 font-bold'
+                  : 'text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700 shadow-2xs'
+              }`}
+            >
+              {cfg.iconName && (
+                <span className="flex items-center opacity-85" aria-hidden="true">
+                  {renderPreviewIcon(cfg.iconName, 13)}
+                </span>
+              )}
+              <span>{label}</span>
+              {isConditional && (
+                <span className="text-[9px] px-1 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-mono">
+                  fx
+                </span>
+              )}
+            </button>
+          );
+        };
 
         return (
           <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800">
@@ -503,34 +524,35 @@ export const FormPreview = ({
             </button>
 
             {showCommandBarPreview && (
-              <div className="px-4 py-2.5 flex flex-wrap gap-2 items-center bg-slate-50/60 dark:bg-slate-950/40 border-t border-slate-200/60 dark:border-slate-800/60">
-                {visibleCommands.length === 0 ? (
-                  <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">All commands hidden</span>
-                ) : (
-                  visibleCommands.map(([key, defaultLabel]) => {
-                    const cfg = commandConfigs[key] || {};
-                    const label = cfg.text || defaultLabel;
-                    const isPrimary = !!cfg.primary;
+              <div className="px-4 py-2.5 space-y-2 bg-slate-50/60 dark:bg-slate-950/40 border-t border-slate-200/60 dark:border-slate-800/60">
+                <div className="flex flex-wrap gap-2 items-center">
+                  {visibleCommands.length === 0 ? (
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">All commands hidden</span>
+                  ) : (
+                    <>
+                      {primaryCommands.map((entry) => renderCmdButton(entry, false))}
+                      {overflowCommands.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOverflowCommands(!showOverflowCommands)}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 shadow-2xs flex items-center gap-1"
+                          title="Toggle overflow menu commands"
+                        >
+                          <MoreHorizontal size={14} />
+                          <span className="text-[10px] font-bold">({overflowCommands.length})</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
 
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled
-                        title={cfg.title || label}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-not-allowed select-none flex items-center gap-1.5 ${
-                          isPrimary
-                            ? 'bg-blue-600 text-white shadow-xs border border-blue-600 font-bold'
-                            : 'text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700 shadow-2xs'
-                        }`}
-                      >
-                        {cfg.iconName && (
-                          <span className="font-mono text-[10px] opacity-80">{cfg.iconName}</span>
-                        )}
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })
+                {overflowCommands.length > 0 && showOverflowCommands && (
+                  <div className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-md space-y-1 max-w-xs">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 pb-1">
+                      Overflow Menu
+                    </div>
+                    {overflowCommands.map((entry) => renderCmdButton(entry, true))}
+                  </div>
                 )}
               </div>
             )}

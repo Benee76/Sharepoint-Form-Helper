@@ -1,6 +1,10 @@
-import { expect, test } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { beforeEach, expect, test } from 'vitest';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import App from './App';
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 test('renders SharePoint Form Helper header', () => {
   render(<App />);
@@ -85,6 +89,7 @@ test('supports customizing command text and adding SPFx key', () => {
   fireEvent.click(customizeBtn);
   expect(screen.getByText(/Custom Display Text/i)).toBeDefined();
   expect(screen.getByText(/Fluent UI Icon/i)).toBeDefined();
+  expect(screen.getByText(/Conditional Hide Formula/i)).toBeDefined();
 });
 
 test('supports adding conditions and clicking smart tokens in Visibility tab', () => {
@@ -190,14 +195,14 @@ test('supports switching viewport between Desktop and Mobile in Form Preview', (
 
 test('renders and expands Formula Inspector in Form Preview', () => {
   render(<App />);
-  // The inspector pill is displayed for the default condition
+  // The inspector pill is displayed for the default condition (Status == Completed vs Status: New)
   const inspectorBtn = screen.getByTitle(/Click to view why fields are shown or hidden/i);
   expect(inspectorBtn).toBeDefined();
 
   // Click to expand inspector
   fireEvent.click(inspectorBtn);
   expect(screen.getByText(/Formula Inspector: Live Evaluation for/i)).toBeDefined();
-  expect(screen.getByText(/PASSED ✓/i)).toBeDefined();
+  expect(screen.getByText(/FAILED ✗/i)).toBeDefined();
 });
 
 test('collapses Mock Command Bar preview by default and expands on click', () => {
@@ -214,5 +219,171 @@ test('collapses Mock Command Bar preview by default and expands on click', () =>
   // Click to collapse
   fireEvent.click(toggleBtn);
   expect(toggleBtn.textContent).toContain('Expand buttons ▾');
+});
+
+test('imports Command Bar JSON with $schema, custom SPFx key, conditional hide, and Overflow section', () => {
+  render(<App />);
+
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+  // Switch to Command Bar tab and Code & Import view
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByRole('tab', { name: /Code & Import/i }));
+
+  // Generated Command Bar JSON includes official row-formatting $schema
+  const preText = document.querySelector('pre')?.textContent || '';
+  expect(preText).toContain('https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json');
+
+  const payload = JSON.stringify({
+    $schema: 'https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json',
+    commandBarProps: {
+      commands: [
+        { key: 'delete', hide: true },
+        { key: 'edit', text: 'Quick Edit', iconName: 'EditTable', primary: true, position: 0 },
+        { key: 'share', hide: "=if([$Status] == 'New', true, false)", sectionType: 'Overflow' },
+        { key: 'SpfxCustomAction_99', text: 'Run Approval', hide: false }
+      ]
+    }
+  });
+
+  const textarea = screen.getByPlaceholderText(/Paste your SharePoint COMMANDBAR formatting JSON here/i);
+  fireEvent.change(textarea, { target: { value: payload } });
+  fireEvent.click(screen.getByRole('button', { name: /Parse & Load Payload/i }));
+
+  expect(screen.getByText(/Successfully imported config!/i)).toBeDefined();
+
+  // Verify generated output preserved everything including $schema
+  const updatedJson = JSON.parse(document.querySelector('pre')?.textContent || '{}');
+  expect(updatedJson.$schema).toBe('https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json');
+  expect(updatedJson.commandBarProps.commands).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: 'delete', hide: true }),
+      expect.objectContaining({ key: 'edit', text: 'Quick Edit', iconName: 'EditTable', primary: true, position: 0 }),
+      expect.objectContaining({ key: 'share', hide: "=if([$Status] == 'New', true, false)", sectionType: 'Overflow' }),
+      expect.objectContaining({ key: 'SpfxCustomAction_99', text: 'Run Approval', hide: false })
+    ])
+  );
+
+  // Verify UI reflects imported commands & custom SPFx key
+  fireEvent.click(screen.getByText(/Fine-Tune Individual Commands & Details/i));
+  expect(screen.getByText('Run Approval')).toBeDefined();
+  expect(screen.getByLabelText(/Toggle visibility of Delete Item/i).textContent).toBe('HIDDEN');
+  expect(screen.getByLabelText(/Toggle visibility of Share/i).textContent).toBe('CONDITIONAL');
+
+  // Verify Hide All / Show All clears imported hide flags properly
+  fireEvent.click(screen.getByRole('button', { name: /^Hide All$/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^Show All$/i }));
+  expect(screen.getByLabelText(/Toggle visibility of Delete Item/i).textContent).toBe('VISIBLE');
+  expect(screen.getByLabelText(/Toggle visibility of Share/i).textContent).toBe('VISIBLE');
+});
+
+test('shows Import Validation Error (not JSON Syntax Error) when pasting mismatched payload type', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByRole('tab', { name: /Code & Import/i }));
+
+  const textarea = screen.getByPlaceholderText(/Paste your SharePoint COMMANDBAR formatting JSON here/i);
+  fireEvent.change(textarea, { target: { value: JSON.stringify({ sections: [{ displayname: 'A', fields: ['Title'] }] }) } });
+  fireEvent.click(screen.getByRole('button', { name: /Parse & Load Payload/i }));
+
+  expect(screen.getByText(/Import Validation Error/i)).toBeDefined();
+  expect(screen.getByText(/Invalid Command Bar JSON/i)).toBeDefined();
+});
+
+test('imports external SharePoint Header and Footer JSON with $schema without misrouting to bundle', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+  fireEvent.click(screen.getByRole('tab', { name: /Code & Import/i }));
+
+  // Exported header includes official column-formatting $schema
+  const initialHeader = JSON.parse(document.querySelector('pre')?.textContent || '{}');
+  expect(initialHeader.$schema).toBe('https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json');
+
+  // Import Microsoft Docs-style Header JSON with $schema and div icon
+  const msHeader = JSON.stringify({
+    $schema: 'https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json',
+    elmType: 'div',
+    style: { 'background-color': '#107c41', color: '#ffffff', display: 'flex' },
+    children: [
+      { elmType: 'div', attributes: { iconName: 'Group' } },
+      { elmType: 'div', txtContent: "='Team: ' + [$Title]" }
+    ]
+  });
+
+  fireEvent.change(screen.getByPlaceholderText(/Paste your SharePoint HEADER formatting JSON here/i), {
+    target: { value: msHeader }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Parse & Load Payload/i }));
+  expect(screen.getByText(/Successfully imported config!/i)).toBeDefined();
+
+  const headerTitleInput = document.querySelector('input[value*="Team: "]');
+  expect(headerTitleInput).not.toBeNull();
+
+  // Switch to Footer and import Microsoft Docs-style Footer with direct <a> links
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Footer/i }));
+  const msFooter = JSON.stringify({
+    $schema: 'https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json',
+    elmType: 'div',
+    children: [
+      { elmType: 'span', txtContent: 'Need help?' },
+      { elmType: 'a', txtContent: 'Open Portal', attributes: { href: 'https://contoso.com' } }
+    ]
+  });
+  fireEvent.change(screen.getByPlaceholderText(/Paste your SharePoint FOOTER formatting JSON here/i), {
+    target: { value: msFooter }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Parse & Load Payload/i }));
+  expect(screen.getByDisplayValue('Need help?')).toBeDefined();
+  expect(screen.getByDisplayValue('Open Portal')).toBeDefined();
+});
+
+test('Bulk Import Columns accurately adds new fields and reports count', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Body Layout/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Manage Fields Pool/i }));
+
+  const bulkBox = screen.getByPlaceholderText(/Paste scraped F12 JSON data/i);
+  fireEvent.change(bulkBox, { target: { value: 'Department, Cost Center' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Import$/i }));
+
+  expect(screen.getByText(/Imported 2 columns\./i)).toBeDefined();
+  expect(screen.getByText('Department')).toBeDefined();
+  expect(screen.getByText('Cost Center')).toBeDefined();
+});
+
+test('Presets & Themes tab defaults Code & Import to Full Bundle and custom presets preserve command configs', () => {
+  render(<App />);
+  const configTabs = screen.getByRole('tablist', { name: /Configuration sections/i });
+
+  // Customize a command and add a custom SPFx command
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByText(/Fine-Tune Individual Commands & Details/i));
+  fireEvent.click(screen.getByRole('button', { name: /SPFx \/ Custom Key/i }));
+  fireEvent.change(screen.getByPlaceholderText(/SpfxCustomActionNavigationCommand_\.\.\./i), { target: { value: 'MyCustomKey' } });
+  fireEvent.change(screen.getByPlaceholderText(/My Custom Action/i), { target: { value: 'Custom Export' } });
+  fireEvent.click(screen.getByRole('button', { name: /Add Command/i }));
+
+  // Switch to Presets & Themes and save a custom template
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Templates & Themes/i }));
+  fireEvent.change(screen.getByPlaceholderText(/Template name/i), { target: { value: 'My Saved Template' } });
+  fireEvent.click(screen.getByRole('button', { name: /Save Template/i }));
+
+  // Switching to Code & Import from Templates & Themes selects Full Bundle
+  fireEvent.click(screen.getByRole('tab', { name: /Code & Import/i }));
+  expect(screen.getByText(/Full Workspace Bundle \(JSON\)/i)).toBeDefined();
+
+  // Reset command bar via Full Command Bar preset, then reload saved template
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByText(/1\. Full Command Bar/i));
+  fireEvent.click(screen.getByText(/Fine-Tune Individual Commands & Details/i));
+  fireEvent.click(screen.getByRole('button', { name: /Delete custom command Custom Export/i }));
+
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Templates & Themes/i }));
+  fireEvent.click(screen.getByText('My Saved Template'));
+
+  fireEvent.click(within(configTabs).getByRole('tab', { name: /Command Bar/i }));
+  fireEvent.click(screen.getByText(/Fine-Tune Individual Commands & Details/i));
+  expect(screen.getByText('Custom Export')).toBeDefined();
 });
 

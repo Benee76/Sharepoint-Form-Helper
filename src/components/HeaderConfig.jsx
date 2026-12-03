@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Trash2, AlignLeft, AlignCenter, AlignRight, HelpCircle } from 'lucide-react';
 import { VariableChips } from './VariableChips';
 import { ColorPicker, InfoTooltip } from './FormHelpers';
+import { escapeFormulaString } from '../lib/formUtils';
 
 export const HeaderConfig = ({ 
   headerContainers, 
@@ -20,7 +21,7 @@ export const HeaderConfig = ({
   const insertVariableIntoTitle = (id, currentVal, variable) => {
     let newVal;
     if (!currentVal.startsWith('=')) {
-      newVal = currentVal ? `='${currentVal} ' + ${variable}` : `=${variable}`;
+      newVal = currentVal ? `='${escapeFormulaString(currentVal)} ' + ${variable}` : `=${variable}`;
     } else {
       newVal = `${currentVal} + ' ' + ${variable}`;
     }

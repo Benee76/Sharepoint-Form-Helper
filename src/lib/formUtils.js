@@ -217,6 +217,20 @@ export const DEFAULT_VIS_CONDITIONS = [
   { id: 1, field: 'Status', type: 'choice', condition: '==', value: 'Completed' }
 ];
 
+export const SP_COLUMN_SCHEMA = 'https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json';
+export const SP_ROW_SCHEMA = 'https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json';
+export const BUNDLE_SCHEMA = 'https://sharepoint-form-helper/schema.json';
+
+let uniqueIdCounter = 0;
+export function generateId() {
+  uniqueIdCounter = (uniqueIdCounter + 1) % 100000;
+  return Date.now() * 1000 + uniqueIdCounter;
+}
+
+export function escapeFormulaString(str) {
+  return String(str ?? '').replace(/'/g, "''");
+}
+
 export const DRAFT_STORAGE_KEY = 'sp-form-helper-draft';
 export const PRESETS_STORAGE_KEY = 'sp-custom-presets';
 export const THEME_STORAGE_KEY = 'sp-helper-theme';
@@ -326,6 +340,290 @@ export function buildVisibilityFormula(visConditions, visLogicalOperator = 'AND'
 
 export function sanitizeInternalName(name) {
   return String(name || '').trim().replace(/[^a-zA-Z0-9_]/g, '');
+}
+
+/**
+ * Safely evaluates SharePoint formatting formulas (starting with '=') without eval/Function.
+ * Supports [$Field], [$Field.prop], @me, @now, single/double-quoted strings (with '' escapes),
+ * numbers, booleans, if(), AND(), OR(), NOT(), comparison operators, &&/||, and + concatenation.
+ */
+export function evaluateSharePointExpression(expr, values = {}) {
+  if (expr === null || expr === undefined || expr === '') return '';
+  if (typeof expr === 'boolean' || typeof expr === 'number') return expr;
+  if (typeof expr !== 'string') return String(expr);
+  if (!expr.trim().startsWith('=')) return expr;
+
+  const src = expr.trim().slice(1).trim();
+  if (!src) return '';
+
+  const tokens = [];
+  let i = 0;
+  const len = src.length;
+
+  while (i < len) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    // Field token [$Field] or [$Field.prop]
+    if (ch === '[' && src[i + 1] === '$') {
+      const end = src.indexOf(']', i + 2);
+      if (end === -1) return '';
+      const tokenName = src.slice(i + 2, end).trim();
+      const parts = tokenName.split('.');
+      const baseField = parts[0];
+      const subProp = parts[1];
+      let val = values[baseField];
+      if (val && typeof val === 'object') {
+        val = subProp ? val[subProp] : (val.title ?? val.name ?? val.value ?? '');
+      }
+      if (val === undefined || val === null) val = '';
+      tokens.push({ type: 'literal', value: val });
+      i = end + 1;
+      continue;
+    }
+
+    // Single-quoted string with SharePoint '' escape (and \' fallback)
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let str = '';
+      i++;
+      let closed = false;
+      while (i < len) {
+        if (src[i] === quote) {
+          if (quote === "'" && src[i + 1] === "'") {
+            str += "'";
+            i += 2;
+            continue;
+          }
+          closed = true;
+          i++;
+          break;
+        }
+        if (src[i] === '\\' && i + 1 < len) {
+          str += src[i + 1];
+          i += 2;
+          continue;
+        }
+        str += src[i];
+        i++;
+      }
+      if (!closed) return '';
+      tokens.push({ type: 'literal', value: str });
+      continue;
+    }
+
+    // Two-char operators
+    const two = src.slice(i, i + 2);
+    if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||') {
+      tokens.push({ type: 'op', value: two });
+      i += 2;
+      continue;
+    }
+
+    // Single-char punctuation & operators
+    if ('+-*/<>!(),'.includes(ch)) {
+      tokens.push({ type: ch === '(' || ch === ')' || ch === ',' ? ch : 'op', value: ch });
+      i++;
+      continue;
+    }
+
+    // @me / @now tokens
+    if (ch === '@') {
+      let end = i + 1;
+      while (end < len && /[a-zA-Z0-9_]/.test(src[end])) end++;
+      const ident = src.slice(i, end).toLowerCase();
+      if (ident === '@me') {
+        tokens.push({ type: 'literal', value: 'currentuser@company.com' });
+      } else if (ident === '@now') {
+        tokens.push({ type: 'literal', value: new Date().toISOString().split('T')[0] });
+      } else {
+        tokens.push({ type: 'literal', value: ident });
+      }
+      i = end;
+      continue;
+    }
+
+    // Numbers
+    if (/[0-9]/.test(ch)) {
+      let end = i;
+      while (end < len && /[0-9.]/.test(src[end])) end++;
+      const numStr = src.slice(i, end);
+      const num = Number(numStr);
+      if (Number.isNaN(num)) return '';
+      tokens.push({ type: 'literal', value: num });
+      i = end;
+      continue;
+    }
+
+    // Identifiers (true, false, if, AND, OR, NOT)
+    if (/[a-zA-Z_]/.test(ch)) {
+      let end = i;
+      while (end < len && /[a-zA-Z0-9_]/.test(src[end])) end++;
+      const ident = src.slice(i, end);
+      const lower = ident.toLowerCase();
+      if (lower === 'true') {
+        tokens.push({ type: 'literal', value: true });
+      } else if (lower === 'false') {
+        tokens.push({ type: 'literal', value: false });
+      } else {
+        tokens.push({ type: 'ident', value: lower });
+      }
+      i = end;
+      continue;
+    }
+
+    return '';
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpression = () => parseOr();
+
+  const parseOr = () => {
+    let left = parseAnd();
+    while (peek()?.type === 'op' && peek().value === '||') {
+      consume();
+      const right = parseAnd();
+      left = Boolean(left) || Boolean(right);
+    }
+    return left;
+  };
+
+  const parseAnd = () => {
+    let left = parseEquality();
+    while (peek()?.type === 'op' && peek().value === '&&') {
+      consume();
+      const right = parseEquality();
+      left = Boolean(left) && Boolean(right);
+    }
+    return left;
+  };
+
+  const parseEquality = () => {
+    let left = parseComparison();
+    while (peek()?.type === 'op' && (peek().value === '==' || peek().value === '!=')) {
+      const op = consume().value;
+      const right = parseComparison();
+      // SharePoint treats empty string and undefined similarly; compare loosely like JS == for string/number/boolean when sensible
+      // eslint-disable-next-line eqeqeq
+      const eq = left == right;
+      left = op === '==' ? eq : !eq;
+    }
+    return left;
+  };
+
+  const parseComparison = () => {
+    let left = parseAdditive();
+    while (peek()?.type === 'op' && ['<', '<=', '>', '>='].includes(peek().value)) {
+      const op = consume().value;
+      const right = parseAdditive();
+      if (op === '<') left = left < right;
+      else if (op === '<=') left = left <= right;
+      else if (op === '>') left = left > right;
+      else left = left >= right;
+    }
+    return left;
+  };
+
+  const parseAdditive = () => {
+    let left = parseMultiplicative();
+    while (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const right = parseMultiplicative();
+      if (op === '+') {
+        if (typeof left === 'number' && typeof right === 'number') left = left + right;
+        else left = String(left ?? '') + String(right ?? '');
+      } else {
+        left = Number(left) - Number(right);
+      }
+    }
+    return left;
+  };
+
+  const parseMultiplicative = () => {
+    let left = parseUnary();
+    while (peek()?.type === 'op' && (peek().value === '*' || peek().value === '/')) {
+      const op = consume().value;
+      const right = parseUnary();
+      left = op === '*' ? Number(left) * Number(right) : (Number(right) === 0 ? 0 : Number(left) / Number(right));
+    }
+    return left;
+  };
+
+  const parseUnary = () => {
+    if (peek()?.type === 'op' && peek().value === '!') {
+      consume();
+      return !parseUnary();
+    }
+    if (peek()?.type === 'op' && peek().value === '-') {
+      consume();
+      return -Number(parseUnary());
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = () => {
+    const tok = peek();
+    if (!tok) throw new Error('Unexpected end of expression');
+
+    if (tok.type === 'literal') {
+      consume();
+      return tok.value;
+    }
+
+    if (tok.type === '(') {
+      consume();
+      const val = parseExpression();
+      if (peek()?.type !== ')') throw new Error('Expected )');
+      consume();
+      return val;
+    }
+
+    if (tok.type === 'ident') {
+      const fn = consume().value;
+      if (peek()?.type !== '(') throw new Error(`Unexpected identifier ${fn}`);
+      consume();
+      const args = [];
+      if (peek()?.type !== ')') {
+        args.push(parseExpression());
+        while (peek()?.type === ',') {
+          consume();
+          args.push(parseExpression());
+        }
+      }
+      if (peek()?.type !== ')') throw new Error('Expected )');
+      consume();
+
+      if (fn === 'if') {
+        return args[0] ? (args[1] ?? '') : (args[2] ?? '');
+      }
+      if (fn === 'and') {
+        return args.every(Boolean);
+      }
+      if (fn === 'or') {
+        return args.some(Boolean);
+      }
+      if (fn === 'not') {
+        return !args[0];
+      }
+      return '';
+    }
+
+    throw new Error('Unexpected token');
+  };
+
+  try {
+    const result = parseExpression();
+    if (pos !== tokens.length) return '';
+    return result !== undefined && result !== null ? result : '';
+  } catch {
+    return '';
+  }
 }
 
 /**

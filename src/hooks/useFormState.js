@@ -6,6 +6,10 @@ import {
   DEFAULT_BODY,
   DEFAULT_FOOTER,
   DEFAULT_VIS_CONDITIONS,
+  COMMAND_LABELS,
+  SP_COLUMN_SCHEMA,
+  SP_ROW_SCHEMA,
+  BUNDLE_SCHEMA,
   DRAFT_STORAGE_KEY,
   PRESETS_STORAGE_KEY,
   readStorage,
@@ -13,7 +17,8 @@ import {
   buildVisibilityFormula,
   parseMsFontClass,
   sanitizeInternalName,
-  diagnoseJsonError
+  diagnoseJsonError,
+  generateId
 } from '../lib/formUtils';
 
 export {
@@ -192,27 +197,40 @@ export const useFormState = () => {
 
   const bulkImportFields = (rawText) => {
     const mergeFields = (incoming) => {
-      let added = 0;
-      setMasterFields((prev) => {
-        const existingNames = new Set(prev.map((mf) => mf.name.toLowerCase()));
-        const newFields = [];
-        incoming.forEach((f) => {
-          const key = f.name.toLowerCase();
-          if (!existingNames.has(key)) {
-            existingNames.add(key);
-            newFields.push(f);
-          }
-        });
-        added = newFields.length;
-        return newFields.length ? [...prev, ...newFields] : prev;
+      const existingNames = new Set(masterFields.map((mf) => mf.name.toLowerCase()));
+      const newFields = [];
+      incoming.forEach((f) => {
+        const key = f.name.toLowerCase();
+        if (!existingNames.has(key)) {
+          existingNames.add(key);
+          newFields.push(f);
+        }
       });
-      return added;
+
+      if (newFields.length > 0) {
+        setMasterFields((prev) => {
+          const prevNames = new Set(prev.map((mf) => mf.name.toLowerCase()));
+          const uniqueAdditions = newFields.filter((f) => {
+            const key = f.name.toLowerCase();
+            if (prevNames.has(key)) return false;
+            prevNames.add(key);
+            return true;
+          });
+          return uniqueAdditions.length ? [...prev, ...uniqueAdditions] : prev;
+        });
+      }
+      return newFields.length;
     };
 
     try {
       const parsed = JSON.parse(rawText);
       if (Array.isArray(parsed)) {
         const cleaned = parsed.map((f) => {
+          if (typeof f === 'string') {
+            const cleanName = sanitizeInternalName(f);
+            return { name: cleanName, label: f.trim() || cleanName, type: 'text' };
+          }
+          if (!f || typeof f !== 'object') return null;
           const rawName = String(f.name || f.Name || '').trim();
           const cleanName = sanitizeInternalName(rawName);
           const label = String(f.label || f.DisplayName || rawName || '').trim();
@@ -221,7 +239,7 @@ export const useFormState = () => {
             label: label || cleanName,
             type: String(f.type || f.Type || 'text').toLowerCase()
           };
-        }).filter((f) => f.name);
+        }).filter((f) => f && f.name);
 
         if (cleaned.length === 0) return { success: false, error: 'No valid fields found in JSON.' };
         const added = mergeFields(cleaned);
@@ -252,7 +270,7 @@ export const useFormState = () => {
   const addHeaderContainer = () => setHeaderContainers((prev) => [
     ...prev,
     {
-      id: Date.now(),
+      id: generateId(),
       title: 'New Header Block',
       textSize: 'ms-font-xl',
       titleVis: '',
@@ -268,7 +286,7 @@ export const useFormState = () => {
   const updateHeaderContainer = (id, key, value) => setHeaderContainers((prev) => prev.map((hc) => (hc.id === id ? { ...hc, [key]: value } : hc)));
   const removeHeaderContainer = (id) => setHeaderContainers((prev) => prev.filter((hc) => hc.id !== id));
 
-  const addBodySection = () => setBodySections((prev) => [...prev, { id: Date.now(), title: 'New Section', fields: [] }]);
+  const addBodySection = () => setBodySections((prev) => [...prev, { id: generateId(), title: 'New Section', fields: [] }]);
   const updateBodySection = (id, key, value) => setBodySections((prev) => prev.map((sec) => (sec.id === id ? { ...sec, [key]: value } : sec)));
   const removeBodySection = (id) => setBodySections((prev) => prev.filter((sec) => sec.id !== id));
 
@@ -366,7 +384,7 @@ export const useFormState = () => {
   const addFooterContainer = () => setFooterContainers((prev) => [
     ...prev,
     {
-      id: Date.now(),
+      id: generateId(),
       text: 'New Footer Info',
       textSize: 'ms-font-m',
       textVis: '',
@@ -382,7 +400,7 @@ export const useFormState = () => {
   const removeFooterContainer = (id) => setFooterContainers((prev) => prev.filter((fc) => fc.id !== id));
 
   const addFooterLink = (containerId) => {
-    setFooterContainers((prev) => prev.map((fc) => (fc.id === containerId ? { ...fc, links: [...(fc.links || []), { id: Date.now(), text: 'New Link', url: 'https://' }] } : fc)));
+    setFooterContainers((prev) => prev.map((fc) => (fc.id === containerId ? { ...fc, links: [...(fc.links || []), { id: generateId(), text: 'New Link', url: 'https://' }] } : fc)));
   };
   const updateFooterLink = (containerId, linkId, key, value) => {
     setFooterContainers((prev) => prev.map((fc) => (fc.id === containerId ? { ...fc, links: fc.links.map((link) => (link.id === linkId ? { ...link, [key]: value } : link)) } : fc)));
@@ -392,7 +410,7 @@ export const useFormState = () => {
   };
 
   const addVisibilityCondition = () => {
-    setVisConditions((prev) => [...prev, { id: Date.now(), field: 'Status', type: 'choice', condition: '==', value: 'Completed' }]);
+    setVisConditions((prev) => [...prev, { id: generateId(), field: 'Status', type: 'choice', condition: '==', value: 'Completed' }]);
   };
   const updateVisibilityCondition = (id, key, value) => {
     setVisConditions((prev) => prev.map((cond) => {
@@ -418,40 +436,70 @@ export const useFormState = () => {
   };
 
   const handleCommandToggle = (cmd) => {
-    setHiddenCommands((prev) => {
-      const nextHidden = !prev[cmd];
-      setCommandConfigs((cPrev) => {
-        if (!cPrev[cmd]) return cPrev;
-        return {
-          ...cPrev,
-          [cmd]: {
-            ...cPrev[cmd],
-            hide: nextHidden
-          }
-        };
-      });
-      return { ...prev, [cmd]: nextHidden };
+    const nextHidden = !hiddenCommands[cmd];
+    setHiddenCommands((prev) => ({ ...prev, [cmd]: nextHidden }));
+    setCommandConfigs((cPrev) => {
+      if (!cPrev[cmd]) return cPrev;
+      const updated = { ...cPrev[cmd] };
+      if (nextHidden) {
+        updated.hide = true;
+      } else {
+        delete updated.hide;
+      }
+      if (Object.keys(updated).length === 0) {
+        const copy = { ...cPrev };
+        delete copy[cmd];
+        return copy;
+      }
+      return { ...cPrev, [cmd]: updated };
     });
   };
-  
+
   const handleSelectAllCommands = () => {
-    setHiddenCommands((prev) => {
-      const isAllSelected = Object.values(prev).every(Boolean);
-      return Object.keys(prev).reduce((acc, key) => {
-        acc[key] = !isAllSelected;
+    const isAllSelected = Object.keys(hiddenCommands).length > 0 && Object.values(hiddenCommands).every(Boolean);
+    const nextHidden = !isAllSelected;
+    setHiddenCommands((prev) =>
+      Object.keys(prev).reduce((acc, key) => {
+        acc[key] = nextHidden;
         return acc;
-      }, {});
+      }, {})
+    );
+    setCommandConfigs((cPrev) => {
+      const nextConfigs = {};
+      Object.entries(cPrev).forEach(([key, cfg]) => {
+        const updated = { ...cfg };
+        delete updated.hide;
+        if (Object.keys(updated).length > 0) {
+          nextConfigs[key] = updated;
+        }
+      });
+      return nextConfigs;
     });
   };
 
   const handleCategoryCommandsToggle = (commandKeys, hide) => {
+    const shouldHide = hide !== undefined ? hide : !commandKeys.every((k) => hiddenCommands[k]);
     setHiddenCommands((prev) => {
       const updated = { ...prev };
-      const shouldHide = hide !== undefined ? hide : !commandKeys.every((k) => prev[k]);
       commandKeys.forEach((k) => {
         updated[k] = shouldHide;
       });
       return updated;
+    });
+    setCommandConfigs((cPrev) => {
+      const keySet = new Set(commandKeys);
+      const nextConfigs = { ...cPrev };
+      keySet.forEach((k) => {
+        if (!nextConfigs[k]) return;
+        const updated = { ...nextConfigs[k] };
+        delete updated.hide;
+        if (Object.keys(updated).length === 0) {
+          delete nextConfigs[k];
+        } else {
+          nextConfigs[k] = updated;
+        }
+      });
+      return nextConfigs;
     });
   };
 
@@ -501,19 +549,21 @@ export const useFormState = () => {
   };
 
   const updateCommandConfig = (key, prop, value) => {
+    if (prop === 'hide') {
+      if (value === true || value === 'true') {
+        setHiddenCommands((hPrev) => ({ ...hPrev, [key]: true }));
+      } else if (value === false || value === 'false' || (typeof value === 'string' && value.trim().startsWith('='))) {
+        setHiddenCommands((hPrev) => ({ ...hPrev, [key]: false }));
+      }
+    }
+
     setCommandConfigs((prev) => {
       const current = prev[key] || {};
       const updated = { ...current, [prop]: value };
 
-      if (prop === 'hide') {
-        setHiddenCommands((hPrev) => ({
-          ...hPrev,
-          [key]: value === true || value === 'true'
-        }));
-      }
-
       const clean = {};
       Object.entries(updated).forEach(([p, v]) => {
+        if (p === 'primary' && v !== true) return;
         if (v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)) {
           clean[p] = v;
         }
@@ -595,7 +645,7 @@ export const useFormState = () => {
   };
 
   const generateHeaderJSON = () => {
-    if (headerContainers.length === 0) return {};
+    if (headerContainers.length === 0) return { $schema: SP_COLUMN_SCHEMA };
 
     const children = headerContainers.map((hc) => {
       const innerChildren = [];
@@ -631,8 +681,13 @@ export const useFormState = () => {
       };
     });
 
-    if (children.length === 1) return children[0];
-    return { elmType: 'div', style: { display: 'flex', 'flex-direction': 'column', width: '100%' }, children };
+    if (children.length === 1) return { $schema: SP_COLUMN_SCHEMA, ...children[0] };
+    return {
+      $schema: SP_COLUMN_SCHEMA,
+      elmType: 'div',
+      style: { display: 'flex', 'flex-direction': 'column', width: '100%' },
+      children
+    };
   };
 
   const generateBodyJSON = () => ({
@@ -643,7 +698,7 @@ export const useFormState = () => {
   });
 
   const generateFooterJSON = () => {
-    if (footerContainers.length === 0) return {};
+    if (footerContainers.length === 0) return { $schema: SP_COLUMN_SCHEMA };
 
     const children = footerContainers.map((fc) => {
       const innerChildren = [];
@@ -693,10 +748,11 @@ export const useFormState = () => {
     if (children.length === 1) {
       children[0].style['border-top'] = '1px solid #eaeaea';
       children[0].style['margin-top'] = '20px';
-      return children[0];
+      return { $schema: SP_COLUMN_SCHEMA, ...children[0] };
     }
 
     return {
+      $schema: SP_COLUMN_SCHEMA,
       elmType: 'div',
       style: {
         width: '100%',
@@ -758,11 +814,11 @@ export const useFormState = () => {
       }
     });
 
-    return { commandBarProps: { commands } };
+    return { $schema: SP_ROW_SCHEMA, commandBarProps: { commands } };
   };
 
   const generateFullBundleJSON = () => ({
-    $schema: 'https://sharepoint-form-helper/schema.json',
+    $schema: BUNDLE_SCHEMA,
     version: '1.0',
     masterFields,
     header: generateHeaderJSON(),
@@ -777,6 +833,236 @@ export const useFormState = () => {
     }
   });
 
+  const parseHeaderPayload = (parsed) => {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error("Invalid Header JSON: root must be a SharePoint formatting object.");
+    }
+    const nonSchemaKeys = Object.keys(parsed).filter((k) => k !== '$schema');
+    if (nonSchemaKeys.length === 0) {
+      return [];
+    }
+    if (parsed.sections || parsed.commandBarProps || parsed.commands) {
+      throw new Error("Invalid Header JSON: payload appears to be a Body or Command Bar configuration, not a Header layout.");
+    }
+    if (!parsed.elmType && !Array.isArray(parsed.children) && parsed.txtContent === undefined) {
+      throw new Error("Invalid Header JSON: must contain SharePoint formatting properties such as 'elmType' or 'children'.");
+    }
+
+    const findIconNode = (node) => {
+      if (!node || typeof node !== 'object') return null;
+      if (node.attributes?.iconName) return node;
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          const found = findIconNode(child);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const findTitleNode = (node, iconNode) => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          if (child === iconNode) continue;
+          if (child.txtContent !== undefined && child.txtContent !== '') return child;
+          const nested = findTitleNode(child, iconNode);
+          if (nested) return nested;
+        }
+        const divFallback = node.children.find((c) => c !== iconNode && c.elmType === 'div' && !c.attributes?.iconName);
+        if (divFallback) return divFallback;
+      }
+      return null;
+    };
+
+    const containers = [];
+    const parseBlock = (block) => {
+      const style = block.style || {};
+      const isIcon = Array.isArray(block.children) ? findIconNode(block) : (block.attributes?.iconName ? block : null);
+      const iconObj = isIcon ? isIcon.attributes.iconName : 'Info';
+      const iconVisObj = isIcon ? (isIcon.style?.display || '') : '';
+
+      const isTitle = findTitleNode(block, isIcon);
+      const titleText = isTitle ? (isTitle.txtContent || '') : (block.txtContent || '');
+      const titleSize = parseMsFontClass(isTitle ? isTitle.attributes?.class : block.attributes?.class, 'ms-font-xl');
+      const titleVisObj = isTitle ? (isTitle.style?.display || '') : '';
+
+      containers.push({
+        id: generateId(),
+        title: titleText,
+        textSize: titleSize,
+        titleVis: titleVisObj,
+        showIcon: !!isIcon,
+        icon: iconObj,
+        iconVis: iconVisObj,
+        bgColor: style['background-color'] || '#0078d4',
+        textColor: style.color || '#ffffff',
+        containerVis: style.display || '',
+        align: style['justify-content'] || style['text-align'] || 'flex-start'
+      });
+    };
+
+    if (parsed.children && parsed.elmType === 'div' && parsed.style?.['flex-direction'] === 'column') {
+      parsed.children.forEach((child) => parseBlock(child));
+    } else {
+      parseBlock(parsed);
+    }
+    return containers;
+  };
+
+  const parseBodyPayload = (parsed) => {
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sections)) {
+      throw new Error("Invalid Body JSON: must contain a 'sections' array.");
+    }
+    const seenFields = new Set();
+    return parsed.sections.map((sec, idx) => ({
+      id: generateId(),
+      title: sec.displayname || `Section ${idx + 1}`,
+      fields: (Array.isArray(sec.fields) ? sec.fields : []).filter((f) => {
+        if (!f || typeof f !== 'string' || seenFields.has(f)) return false;
+        seenFields.add(f);
+        return true;
+      })
+    }));
+  };
+
+  const parseFooterPayload = (parsed) => {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error("Invalid Footer JSON: root must be a SharePoint formatting object.");
+    }
+    const nonSchemaKeys = Object.keys(parsed).filter((k) => k !== '$schema');
+    if (nonSchemaKeys.length === 0) {
+      return [];
+    }
+    if (parsed.sections || parsed.commandBarProps || parsed.commands) {
+      throw new Error("Invalid Footer JSON: payload appears to be a Body or Command Bar configuration, not a Footer layout.");
+    }
+    if (!parsed.elmType && !Array.isArray(parsed.children) && parsed.txtContent === undefined) {
+      throw new Error("Invalid Footer JSON: must contain SharePoint formatting properties such as 'elmType' or 'children'.");
+    }
+
+    const containers = [];
+    const parseBlock = (block) => {
+      const style = block.style || {};
+
+      const findTextNode = (node) => {
+        if (!Array.isArray(node.children)) return null;
+        for (const child of node.children) {
+          if (child.elmType === 'a') continue;
+          if (child.txtContent !== undefined && child.txtContent !== '') return child;
+          if (Array.isArray(child.children) && !child.children.some((lc) => lc.elmType === 'a')) {
+            const nested = findTextNode(child);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      };
+
+      const isText = findTextNode(block);
+      const txtVal = isText ? (isText.txtContent || '') : (block.elmType !== 'a' ? (block.txtContent || '') : '');
+      const txtSize = parseMsFontClass(isText ? isText.attributes?.class : block.attributes?.class, 'ms-font-m');
+      const textVisObj = isText ? (isText.style?.display || '') : '';
+
+      const linksWrapper = block.children?.find((c) => Array.isArray(c.children) && c.children.some((lc) => lc.elmType === 'a'));
+      const directLinks = block.children?.filter((c) => c.elmType === 'a') || [];
+      const linkNodes = linksWrapper ? linksWrapper.children.filter((lc) => lc.elmType === 'a') : directLinks;
+      const linksVisObj = linksWrapper ? (linksWrapper.style?.display || '') : '';
+      const linksArray = linkNodes.map((lnk) => ({
+        id: generateId(),
+        text: lnk.txtContent || 'Link',
+        url: lnk.attributes?.href || '#'
+      }));
+
+      containers.push({
+        id: generateId(),
+        text: txtVal,
+        textSize: txtSize,
+        textVis: textVisObj,
+        links: linksArray,
+        linksVis: linksVisObj,
+        bgColor: style['background-color'] || '#ffffff',
+        textColor: style.color || '#605e5c',
+        containerVis: style.display || '',
+        align: style['text-align'] || style['justify-content'] || 'left'
+      });
+    };
+
+    if (parsed.children && parsed.elmType === 'div' && parsed.style?.['flex-direction'] === 'column') {
+      parsed.children.forEach((child) => parseBlock(child));
+    } else {
+      parseBlock(parsed);
+    }
+    return containers;
+  };
+
+  const parseCommandBarPayload = (parsed) => {
+    let commands;
+    if (Array.isArray(parsed)) {
+      commands = parsed;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.commandBarProps?.commands)) {
+      commands = parsed.commandBarProps.commands;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.commands)) {
+      commands = parsed.commands;
+    } else {
+      throw new Error("Invalid Command Bar JSON: must contain 'commandBarProps.commands' (or a 'commands' array).");
+    }
+
+    const hidden = { ...DEFAULT_HIDDEN_COMMANDS };
+    const newConfigs = {};
+    const newCustomCommands = [];
+    let validCount = 0;
+
+    commands.forEach((cmd) => {
+      if (!cmd || typeof cmd !== 'object' || typeof cmd.key !== 'string' || !cmd.key.trim()) return;
+      validCount++;
+      const key = cmd.key.trim();
+
+      if (!COMMAND_LABELS[key] && !newCustomCommands.some((c) => c.key === key)) {
+        newCustomCommands.push({
+          key,
+          label: (typeof cmd.text === 'string' && cmd.text.trim()) || key,
+          category: 'custom'
+        });
+      }
+
+      const cfg = {};
+      if (cmd.hide !== undefined && cmd.hide !== '') {
+        if (cmd.hide === true || cmd.hide === 'true') {
+          hidden[key] = true;
+        } else if (cmd.hide === false || cmd.hide === 'false') {
+          hidden[key] = false;
+          cfg.hide = false;
+        } else {
+          hidden[key] = false;
+          cfg.hide = String(cmd.hide).trim();
+        }
+      }
+      if (typeof cmd.text === 'string' && cmd.text.trim() !== '') cfg.text = cmd.text.trim();
+      if (typeof cmd.title === 'string' && cmd.title.trim() !== '') cfg.title = cmd.title.trim();
+      if (cmd.iconName !== undefined && cmd.iconName !== '') cfg.iconName = String(cmd.iconName);
+      if (cmd.primary === true) cfg.primary = true;
+      if (cmd.position !== undefined && cmd.position !== '' && !isNaN(Number(cmd.position))) {
+        cfg.position = Number(cmd.position);
+      }
+      if (cmd.sectionType === 'Primary' || cmd.sectionType === 'Overflow') {
+        cfg.sectionType = cmd.sectionType;
+      }
+      if (Array.isArray(cmd.selectionModes) && cmd.selectionModes.length > 0) {
+        cfg.selectionModes = cmd.selectionModes;
+      }
+
+      if (Object.keys(cfg).length > 0) {
+        newConfigs[key] = cfg;
+      }
+    });
+
+    if (commands.length > 0 && validCount === 0) {
+      throw new Error("Invalid Command Bar JSON: each command entry must include a string 'key'.");
+    }
+
+    return { hidden, newConfigs, newCustomCommands };
+  };
+
   const importJSON = (jsonString, type) => {
     let parsed;
     try {
@@ -787,20 +1073,76 @@ export const useFormState = () => {
 
     try {
       if (!parsed || typeof parsed !== 'object') {
-        return { 
-          success: false, 
+        return {
+          success: false,
           error: 'Invalid JSON Object: Root must be a valid JSON object or array.',
           hint: 'Ensure your JSON payload starts with "{" or "["'
         };
       }
 
-      if (type === 'bundle' || parsed.$schema || (parsed.header && parsed.body && parsed.footer)) {
-        if (parsed.header) importJSON(JSON.stringify(parsed.header), 'header');
-        if (parsed.body) importJSON(JSON.stringify(parsed.body), 'body');
-        if (parsed.footer) importJSON(JSON.stringify(parsed.footer), 'footer');
-        if (parsed.commandBar) importJSON(JSON.stringify(parsed.commandBar), 'commandbar');
-        if (parsed.masterFields?.length) setMasterFields(parsed.masterFields);
-        if (parsed.visibility) {
+      const isExplicitSingleType = type === 'header' || type === 'body' || type === 'footer' || type === 'commandbar';
+      const hasBundleKeys = !Array.isArray(parsed) && (
+        parsed.header !== undefined ||
+        parsed.body !== undefined ||
+        parsed.footer !== undefined ||
+        parsed.commandBar !== undefined ||
+        parsed.visibility !== undefined ||
+        Array.isArray(parsed.masterFields)
+      );
+      const isBundlePayload = type === 'bundle' || (
+        !isExplicitSingleType &&
+        (parsed.$schema === BUNDLE_SCHEMA || hasBundleKeys)
+      );
+
+      if (isBundlePayload) {
+        if (!hasBundleKeys) {
+          throw new Error('Invalid Full Bundle JSON: expected a workspace bundle containing header, body, footer, commandBar, masterFields, or visibility.');
+        }
+
+        const nextHeader = parsed.header !== undefined ? parseHeaderPayload(parsed.header) : null;
+        const nextSections = parsed.body !== undefined ? parseBodyPayload(parsed.body) : null;
+        const nextFooter = parsed.footer !== undefined ? parseFooterPayload(parsed.footer) : null;
+        const nextCommandBar = parsed.commandBar !== undefined ? parseCommandBarPayload(parsed.commandBar) : null;
+
+        if (Array.isArray(parsed.masterFields) && parsed.masterFields.length > 0) {
+          const baseFields = [...parsed.masterFields];
+          if (nextSections) {
+            const names = new Set(baseFields.map((mf) => mf.name.toLowerCase()));
+            nextSections.forEach((sec) => {
+              sec.fields.forEach((f) => {
+                if (!names.has(f.toLowerCase())) {
+                  names.add(f.toLowerCase());
+                  baseFields.push({ name: f, label: f, type: 'text' });
+                }
+              });
+            });
+          }
+          setMasterFields(baseFields);
+        } else if (nextSections) {
+          setMasterFields((prev) => {
+            const names = new Set(prev.map((mf) => mf.name.toLowerCase()));
+            const fieldsToAdd = [];
+            nextSections.forEach((sec) => {
+              sec.fields.forEach((f) => {
+                if (!names.has(String(f).toLowerCase())) {
+                  names.add(String(f).toLowerCase());
+                  fieldsToAdd.push({ name: f, label: f, type: 'text' });
+                }
+              });
+            });
+            return fieldsToAdd.length ? [...prev, ...fieldsToAdd] : prev;
+          });
+        }
+
+        if (nextHeader !== null) setHeaderContainers(nextHeader);
+        if (nextSections !== null) setBodySections(nextSections);
+        if (nextFooter !== null) setFooterContainers(nextFooter);
+        if (nextCommandBar !== null) {
+          setHiddenCommands(nextCommandBar.hidden);
+          setCommandConfigs(nextCommandBar.newConfigs);
+          setCustomCommands(nextCommandBar.newCustomCommands);
+        }
+        if (parsed.visibility && typeof parsed.visibility === 'object') {
           if (parsed.visibility.targetField) setVisTargetField(parsed.visibility.targetField);
           if (parsed.visibility.logicalOperator) setVisLogicalOperator(parsed.visibility.logicalOperator);
           if (parsed.visibility.conditions?.length) setVisConditions(parsed.visibility.conditions);
@@ -809,57 +1151,12 @@ export const useFormState = () => {
       }
 
       if (type === 'header') {
-        const containers = [];
-        const parseBlock = (block, id) => {
-          const style = block.style || {};
-          const isIcon = block.children?.find((c) => c.elmType === 'span' && c.attributes?.iconName);
-          const iconObj = isIcon ? isIcon.attributes.iconName : 'Info';
-          const iconVisObj = isIcon ? (isIcon.style?.display || '') : '';
-
-          const isTitle = block.children?.find((c) => c.elmType === 'div');
-          const titleText = isTitle ? (isTitle.txtContent || '') : (block.txtContent || '');
-          const titleSize = parseMsFontClass(isTitle ? isTitle.attributes?.class : '', 'ms-font-xl');
-          const titleVisObj = isTitle ? (isTitle.style?.display || '') : '';
-
-          containers.push({
-            id,
-            title: titleText,
-            textSize: titleSize,
-            titleVis: titleVisObj,
-            showIcon: !!isIcon,
-            icon: iconObj,
-            iconVis: iconVisObj,
-            bgColor: style['background-color'] || '#0078d4',
-            textColor: style.color || '#ffffff',
-            containerVis: style.display || '',
-            align: style['justify-content'] || 'flex-start'
-          });
-        };
-
-        if (parsed.children && parsed.elmType === 'div' && parsed.style?.['flex-direction'] === 'column') {
-          parsed.children.forEach((child, idx) => parseBlock(child, Date.now() + idx));
-        } else {
-          parseBlock(parsed, Date.now());
-        }
-        setHeaderContainers(containers);
+        setHeaderContainers(parseHeaderPayload(parsed));
         return { success: true };
       }
 
       if (type === 'body') {
-        if (!parsed.sections || !Array.isArray(parsed.sections)) {
-          throw new Error("Invalid Body JSON: must contain a 'sections' array.");
-        }
-        const seenFields = new Set();
-        const sections = parsed.sections.map((sec, idx) => ({
-          id: Date.now() + idx,
-          title: sec.displayname || `Section ${idx + 1}`,
-          fields: (Array.isArray(sec.fields) ? sec.fields : []).filter((f) => {
-            if (!f || seenFields.has(f)) return false;
-            seenFields.add(f);
-            return true;
-          })
-        }));
-
+        const sections = parseBodyPayload(parsed);
         setMasterFields((prev) => {
           const names = new Set(prev.map((mf) => mf.name.toLowerCase()));
           const fieldsToAdd = [];
@@ -873,88 +1170,17 @@ export const useFormState = () => {
           });
           return fieldsToAdd.length ? [...prev, ...fieldsToAdd] : prev;
         });
-
         setBodySections(sections);
         return { success: true };
       }
 
       if (type === 'footer') {
-        const containers = [];
-        const parseBlock = (block, id) => {
-          const style = block.style || {};
-
-          const isText = block.children?.find((c) => c.elmType === 'span' && c.txtContent);
-          const txtVal = isText ? (isText.txtContent || '') : (block.txtContent || '');
-          const txtSize = parseMsFontClass(isText ? isText.attributes?.class : '', 'ms-font-m');
-          const textVisObj = isText ? (isText.style?.display || '') : '';
-
-          const isLinks = block.children?.find((c) => c.elmType === 'span' && c.children?.length > 0);
-          const linksVisObj = isLinks ? (isLinks.style?.display || '') : '';
-          const linksArray = isLinks ? isLinks.children.map((lnk, idx) => ({
-            id: Date.now() + idx,
-            text: lnk.txtContent || 'Link',
-            url: lnk.attributes?.href || '#'
-          })) : [];
-
-          containers.push({
-            id,
-            text: txtVal,
-            textSize: txtSize,
-            textVis: textVisObj,
-            links: linksArray,
-            linksVis: linksVisObj,
-            bgColor: style['background-color'] || '#ffffff',
-            textColor: style.color || '#605e5c',
-            containerVis: style.display || '',
-            align: style['text-align'] || 'left'
-          });
-        };
-
-        if (parsed.children && parsed.elmType === 'div' && parsed.style?.['flex-direction'] === 'column') {
-          parsed.children.forEach((child, idx) => parseBlock(child, Date.now() + idx));
-        } else {
-          parseBlock(parsed, Date.now());
-        }
-        setFooterContainers(containers);
+        setFooterContainers(parseFooterPayload(parsed));
         return { success: true };
       }
 
       if (type === 'commandbar') {
-        const commands = parsed.commandBarProps?.commands || [];
-        const hidden = { ...DEFAULT_HIDDEN_COMMANDS };
-        const newConfigs = {};
-        const newCustomCommands = [...customCommands];
-
-        commands.forEach((cmd) => {
-          if (!cmd.key) return;
-          const key = cmd.key;
-
-          if (!COMMAND_LABELS[key] && !newCustomCommands.some((c) => c.key === key)) {
-            newCustomCommands.push({ key, label: cmd.text || key, category: 'custom' });
-          }
-
-          const cfg = {};
-          if (cmd.hide !== undefined) {
-            cfg.hide = cmd.hide;
-            if (cmd.hide === true || cmd.hide === 'true') {
-              hidden[key] = true;
-            } else {
-              hidden[key] = false;
-            }
-          }
-          if (cmd.text !== undefined && cmd.text !== '') cfg.text = cmd.text;
-          if (cmd.title !== undefined && cmd.title !== '') cfg.title = cmd.title;
-          if (cmd.iconName !== undefined) cfg.iconName = cmd.iconName;
-          if (cmd.primary !== undefined) cfg.primary = !!cmd.primary;
-          if (cmd.position !== undefined && cmd.position !== '') cfg.position = cmd.position;
-          if (cmd.sectionType !== undefined && cmd.sectionType !== '') cfg.sectionType = cmd.sectionType;
-          if (Array.isArray(cmd.selectionModes) && cmd.selectionModes.length > 0) cfg.selectionModes = cmd.selectionModes;
-
-          if (Object.keys(cfg).length > 0) {
-            newConfigs[key] = cfg;
-          }
-        });
-
+        const { hidden, newConfigs, newCustomCommands } = parseCommandBarPayload(parsed);
         setHiddenCommands(hidden);
         setCommandConfigs(newConfigs);
         setCustomCommands(newCustomCommands);
@@ -1046,7 +1272,23 @@ export const useFormState = () => {
     const data = presets[presetKey];
     if (!data) return;
     if (data.header) setHeaderContainers(data.header);
-    if (data.body) setBodySections(data.body);
+    if (data.body) {
+      setMasterFields((prev) => {
+        const names = new Set(prev.map((mf) => mf.name.toLowerCase()));
+        const additions = [];
+        data.body.forEach((sec) => {
+          sec.fields.forEach((f) => {
+            if (!names.has(f.toLowerCase())) {
+              names.add(f.toLowerCase());
+              const defaultMatch = DEFAULT_MASTER_FIELDS.find((df) => df.name === f);
+              additions.push(defaultMatch || { name: f, label: f, type: 'text' });
+            }
+          });
+        });
+        return additions.length ? [...prev, ...additions] : prev;
+      });
+      setBodySections(data.body);
+    }
     if (data.footer) setFooterContainers(data.footer);
   };
 
@@ -1058,6 +1300,8 @@ export const useFormState = () => {
       footer: footerContainers,
       visibility: { visLogicalOperator, visTargetField, visConditions },
       commands: hiddenCommands,
+      commandConfigs,
+      customCommands,
       masterFields
     };
     const saved = readStorage(PRESETS_STORAGE_KEY, {});
@@ -1081,7 +1325,15 @@ export const useFormState = () => {
       setVisTargetField(data.visibility.visTargetField || 'Status');
       setVisConditions(data.visibility.visConditions?.length ? data.visibility.visConditions : DEFAULT_VIS_CONDITIONS);
     }
-    if (data.commands) setHiddenCommands({ ...DEFAULT_HIDDEN_COMMANDS, ...data.commands });
+    if (data.commands) {
+      const nextHidden = { ...DEFAULT_HIDDEN_COMMANDS, ...data.commands };
+      (data.customCommands || []).forEach((c) => {
+        if (nextHidden[c.key] === undefined) nextHidden[c.key] = false;
+      });
+      setHiddenCommands(nextHidden);
+    }
+    setCommandConfigs(data.commandConfigs || {});
+    setCustomCommands(data.customCommands || []);
   };
 
   const deleteCustomPreset = (name) => {

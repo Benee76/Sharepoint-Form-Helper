@@ -31,9 +31,26 @@ export const CommandBarConfig = ({
   const isAllSelected = totalCommands > 0 && totalHidden === totalCommands;
 
   // Determine which of the 3 presets is currently active
-  const isPresetFull = totalHidden === 0;
-  const isPresetAddOnly = !!hiddenCommands.delete && !hiddenCommands.new;
-  const isPresetNoTools = !isPresetAddOnly && !!hiddenCommands.automate && !hiddenCommands.delete;
+  const specialToolKeys = [
+    'automate', 'automateCreateRule', 'automateManageRules', 'integrate',
+    'powerAutomate', 'powerAutomateCreateFlow', 'powerAutomateSeeFlows', 'powerAutomateConfigureFlows',
+    'powerApps', 'powerAppsCreateApp', 'powerAppsSeeAllApps', 'powerAppsCustomizeForms',
+    'rules', 'rulesCommand', 'workflowsCommand', 'quickStepsCommand', 'approvalsCommand',
+    'aiBuilder', 'aiBuilderCreate', 'aiBuilderGoto', 'alertMe', 'manageAlert',
+    'createCopilot', 'copilotCreate', 'Copilot',
+    'export', 'exportExcel', 'exportCSV', 'powerBI', 'powerBIVisualizeList', 'sync', 'syncCommand'
+  ];
+  const noToolsSet = new Set(specialToolKeys);
+  const addOnlySet = new Set(['delete', 'editInGridView', 'moveTo', 'emptyRecycleBin', ...specialToolKeys]);
+  const hiddenKeys = Object.keys(hiddenCommands).filter((k) => hiddenCommands[k]);
+  const matchesKeySet = (expectedSet) =>
+    totalCustomized === 0 &&
+    hiddenKeys.length === expectedSet.size &&
+    hiddenKeys.every((k) => expectedSet.has(k));
+
+  const isPresetFull = totalHidden === 0 && totalCustomized === 0;
+  const isPresetNoTools = matchesKeySet(noToolsSet);
+  const isPresetAddOnly = matchesKeySet(addOnlySet);
 
   const getCategoryIcon = (iconName) => {
     switch (iconName) {
@@ -384,6 +401,7 @@ export const CommandBarConfig = ({
                 {Object.entries(cat.matchingCommands).map(([key, defaultLabel]) => {
                   const isHidden = hiddenCommands[key];
                   const cfg = commandConfigs[key] || {};
+                  const hasConditionalHide = typeof cfg.hide === 'string' && cfg.hide.trim().startsWith('=');
                   const isCustomized = Object.keys(cfg).length > 0;
                   const isExpanded = expandedCommand === key;
                   const isCustomItem = cat.id === 'custom';
@@ -394,15 +412,17 @@ export const CommandBarConfig = ({
                       className={`rounded-lg border transition-all ${
                         isHidden
                           ? 'border-red-300 dark:border-red-900/50 bg-red-50/20 dark:bg-red-950/10'
-                          : isCustomized
-                            ? 'border-blue-300 dark:border-blue-900/60 bg-blue-50/10 dark:bg-blue-950/10'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                          : hasConditionalHide
+                            ? 'border-amber-300 dark:border-amber-900/60 bg-amber-50/10 dark:bg-amber-950/10'
+                            : isCustomized
+                              ? 'border-blue-300 dark:border-blue-900/60 bg-blue-50/10 dark:bg-blue-950/10'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                       }`}
                     >
                       {/* Command Main Row */}
                       <div className="p-3 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0 pr-1">
-                          <span className={`h-2 w-2 rounded-full flex-shrink-0 ${isHidden ? 'bg-red-500' : isCustomized ? 'bg-blue-500' : 'bg-emerald-500'}`}></span>
+                          <span className={`h-2 w-2 rounded-full flex-shrink-0 ${isHidden ? 'bg-red-500' : hasConditionalHide ? 'bg-amber-500' : isCustomized ? 'bg-blue-500' : 'bg-emerald-500'}`}></span>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
@@ -443,10 +463,12 @@ export const CommandBarConfig = ({
                             className={`px-2 py-1 text-[10px] font-bold rounded border transition-all ${
                               isHidden
                                 ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900'
-                                : 'bg-emerald-100/70 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900'
+                                : hasConditionalHide
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900'
+                                  : 'bg-emerald-100/70 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900'
                             }`}
                           >
-                            {isHidden ? 'HIDDEN' : 'VISIBLE'}
+                            {isHidden ? 'HIDDEN' : hasConditionalHide ? 'CONDITIONAL' : 'VISIBLE'}
                           </button>
 
                           {/* If custom command, delete button */}
@@ -454,6 +476,7 @@ export const CommandBarConfig = ({
                             <button
                               type="button"
                               onClick={() => removeCustomCommand(key)}
+                              aria-label={`Delete custom command ${defaultLabel}`}
                               className="p-1 text-slate-400 hover:text-red-500 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                               title="Delete custom command"
                             >
@@ -552,6 +575,23 @@ export const CommandBarConfig = ({
                                 />
                               </div>
                             </div>
+                          </div>
+
+                          {/* Conditional Hide Formula */}
+                          <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                              Conditional Hide Formula (<span className="font-mono">hide</span>)
+                            </label>
+                            <input
+                              type="text"
+                              value={typeof cfg.hide === 'string' ? cfg.hide : ''}
+                              onChange={(e) => updateCommandConfig(key, 'hide', e.target.value)}
+                              placeholder="Optional SharePoint formula, e.g. =if([$Status] == 'Done', true, false)"
+                              className="w-full px-2 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-xs font-mono text-slate-800 dark:text-slate-200"
+                            />
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
+                              Leave blank to use the Visible/Hidden button above.
+                            </p>
                           </div>
 
                           {/* Primary styling & Selection Modes */}
