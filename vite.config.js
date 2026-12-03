@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// Custom domain sharepoint.andreas-benee.dk is served at the domain root.
+// Custom domain sp.andreas-benee.dk is served at the domain root.
 export default defineConfig({
   base: "/",
   plugins: [react()],

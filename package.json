@@ -1,7 +1,7 @@
 {
   "name": "sharepoint-form-helper",
   "version": "1.0.0",
-  "homepage": "https://sharepoint.andreas-benee.dk",
+  "homepage": "https://sp.andreas-benee.dk",
   "private": true,
   "type": "module",
   "dependencies": {
